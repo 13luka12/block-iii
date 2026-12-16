@@ -22,6 +22,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: android-app/android/**/*.gradle*
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
@@ -36,7 +38,11 @@ jobs:
         working-directory: android-app/android
         env:
           BUILD_NUMBER: ${{ github.run_number }}
-        run: chmod +x gradlew && ./gradlew --no-daemon assembleRelease
+        # Maven Central sometimes rate-limits shared CI runners (HTTP 429): retry with a pause.
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3; do ./gradlew --no-daemon assembleRelease && exit 0; echo "Build attempt $i failed, retrying in 60 s"; sleep 60; done
+          exit 1
       - name: Name the APK
         run: cp android-app/android/app/build/outputs/apk/release/app-release.apk block-iii-android.apk
       - uses: actions/upload-artifact@v4
