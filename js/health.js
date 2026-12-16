@@ -1,5 +1,5 @@
 /* Garmin and other wearables, via Android Health Connect. Only works inside the Block III Android app
-   (a thin wrapper around this same web app), because browsers can't reach Health Connect.
+   (this same web app bundled in a thin wrapper), because browsers can't reach Health Connect.
    Reads steps, sleep, resting heart rate and weight. Never writes anything to Health Connect.
    Manual entries win: if you typed your sleep or weight for a day, the device value doesn't replace it. */
 (function () {
@@ -94,7 +94,7 @@
     const b = B(), st = S(), hs = st.healthSync || {};
     let h = '<section class="card"><div class="eyebrow">Garmin · Health Connect</div>';
     if (!plugin()) {
-      return h + '<p class="muted small">Steps, sleep, resting heart rate and weight from your Garmin can come in automatically, but only in the Block III Android app: browsers can\'t read Android\'s Health Connect. The Android app is this same app in a thin wrapper, with the same data features.</p>' +
+      return h + '<p class="muted small">Steps, sleep, resting heart rate and weight from your Garmin can come in automatically, but only in the Block III Android app: browsers can\'t read Android\'s Health Connect. The Android app is this same app in a thin wrapper, and works fully offline.</p>' +
         '<a class="btn ghost" href="' + RELEASES + '" target="_blank" rel="noopener">Get the Android app</a>' +
         '<p class="muted small">Moving over: tap Back up / share here first, then Restore in the Android app. They keep separate copies of your data.</p></section>';
     }
@@ -105,6 +105,16 @@
     return h;
   }
 
+  // Android app only: tell the user when a newer build is out (the app is bundled, so it doesn't self-update).
+  X.homeCards.unshift(() => {
+    const N2 = window.B3Native, u = N2 && N2.update;
+    if (!u) return '';
+    return '<section class="card accent"><div class="eyebrow">Update available</div><b>Block III ' + B().esc(u.version) + ' for Android</b>' +
+      (u.notes ? '<p class="muted small">' + B().esc(u.notes) + '</p>' : '') +
+      '<p class="muted small">Back up first (More → Back up / share), then install the new APK over this one. Your data stays.</p>' +
+      '<a class="btn" href="' + N2.RELEASES + '" target="_blank" rel="noopener">Download update</a></section>';
+  });
+  if (window.B3Native) setTimeout(() => window.B3Native.checkUpdate().then(u => { if (u && B() && B().state) B().render(); }), 3000);
   X.moreCards.push(card);
   X.actions['hc-sync'] = () => sync(true);
   // Quiet sync when the app opens or comes back to the front, at most every 30 minutes.

@@ -1,5 +1,4 @@
-// Copies the web app (repo root) into www/ as the offline fallback bundled in the APK.
-// The app itself loads from GitHub Pages (server.url) so web updates arrive without a new APK.
+// Copies the web app (repo root) into www/, which is bundled into the APK so the app works fully offline.
 const fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..'), out = path.join(__dirname, 'www');
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out);

@@ -34,5 +34,20 @@
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1500);
     return Promise.resolve();
   }
-  root.B3Native = { isNative, shareFiles, shareText, saveFile };
+  // The Android app bundles the web app, so it updates by installing a newer APK. Check the site's
+  // version.json (at most every 6 hours) and offer the download when it's ahead of this build.
+  const SITE = 'https://13luka12.github.io/block-iii/';
+  const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+  let update = null;
+  function checkUpdate(force) {
+    if (!isNative() || !root.fetch) return Promise.resolve(null);
+    let last = 0; try { last = +root.localStorage.getItem('b3:updCheck') || 0; } catch (e) { /* ignore */ }
+    if (!force && Date.now() - last < 6 * 36e5) { try { update = JSON.parse(root.localStorage.getItem('b3:upd') || 'null'); } catch (e) { update = null; } return Promise.resolve(update); }
+    return fetch(SITE + 'version.json', { cache: 'no-store' }).then(r => r.json()).then(v => {
+      update = v && v.version && newer(v.version, root.APP_VERSION || '0') ? v : null;
+      try { root.localStorage.setItem('b3:updCheck', String(Date.now())); root.localStorage.setItem('b3:upd', JSON.stringify(update)); } catch (e) { /* ignore */ }
+      return update;
+    }).catch(() => null);
+  }
+  root.B3Native = { isNative, shareFiles, shareText, saveFile, checkUpdate, newer, get update() { return update; }, RELEASES: 'https://github.com/13luka12/block-iii/releases/latest' };
 })(typeof window !== 'undefined' ? window : globalThis);

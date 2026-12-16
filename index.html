@@ -31,7 +31,8 @@
 <script src="js/ui-form.js"></script>
 <script src="js/health.js"></script>
 <script>
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // No service worker inside the Android app: its files are already on the phone.
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && location.hostname !== 'localhost') {
     navigator.serviceWorker.register('sw.js').then(function (reg) {
       reg.addEventListener('updatefound', function () {
         var nw = reg.installing;
