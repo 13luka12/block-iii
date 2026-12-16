@@ -1054,6 +1054,8 @@
   function markBackedUp() { state.lastBackupAt = Date.now(); save(); render(); }
   function download() {
     const blob = new Blob([backupPayload()], { type: 'application/json' });
+    const N = window.B3Native;
+    if (N && N.isNative()) return N.saveFile(blob, backupName(), 'Block III backup').then(() => { markBackedUp(); toast('Backup saved'); }, () => toast('Backup not saved'));
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = backupName();
@@ -1062,6 +1064,8 @@
     markBackedUp(); toast('Backup downloaded');
   }
   function shareBackup() {
+    const N = window.B3Native;
+    if (N && N.isNative()) return download();
     let file = null;
     try { file = new File([backupPayload()], backupName(), { type: 'application/json' }); } catch (e) { file = null; }
     if (file && navigator.canShare && navigator.canShare({ files: [file] })) {

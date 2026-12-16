@@ -210,8 +210,7 @@
   }
   function shareReview() {
     const text = reviewText();
-    if (navigator.share) return navigator.share({ title: 'Block III weekly review', text }).catch(err => { if (!err || err.name !== 'AbortError') copy(text); });
-    copy(text);
+    return window.B3Native.shareText('Block III weekly review', text).catch(err => { if (!err || err.name !== 'AbortError') copy(text); });
   }
   function copy(text) {
     const ok = () => B().toast('Summary copied. Paste it into a Claude chat');
@@ -245,9 +244,7 @@
     },
     'plan-ics': () => {
       const blob = new Blob([icsText(plan(), Date.now())], { type: 'text/calendar' });
-      const url = URL.createObjectURL(blob), a = document.createElement('a');
-      a.href = url; a.download = 'block-iii-training.ics'; document.body.appendChild(a); a.click();
-      setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1500);
+      window.B3Native.saveFile(blob, 'block-iii-training.ics', 'Training calendar').catch(() => {});
     },
     'sleep-quick': ds => { saveSleep(+ds.h, 2); B().save(); B().render(); B().toast('Sleep saved: ' + ds.h + ' h'); },
     'sleep-open': () => { ui().sleepDraft = null; B().sheet('sleep'); },

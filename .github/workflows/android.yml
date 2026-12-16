@@ -1,0 +1,52 @@
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: ['android-app/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Install Capacitor
+        working-directory: android-app
+        run: npm ci --no-audit --no-fund
+      - name: Copy web app and sync plugins
+        working-directory: android-app
+        run: node copy-web.js && npx cap sync android
+      - name: Build APK
+        working-directory: android-app/android
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: chmod +x gradlew && ./gradlew --no-daemon assembleRelease
+      - name: Name the APK
+        run: cp android-app/android/app/build/outputs/apk/release/app-release.apk block-iii-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: block-iii-android
+          path: block-iii-android.apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ github.run_number }}
+          name: Block III for Android (build ${{ github.run_number }})
+          make_latest: true
+          files: block-iii-android.apk
+          body: |
+            Android wrapper for Block III: the same app, plus Garmin data through Health Connect.
+            Install: download block-iii-android.apk on your phone, open it, and allow installing from your browser when Android asks.
+            Updates install over the top and keep your data.

@@ -17,7 +17,7 @@ Your data stays on your phone (IndexedDB plus a localStorage mirror and rolling 
 | Plan + calendar | Days, time, place; Google Calendar repeating events or .ics file | Implementation intentions |
 | Weekly check-in | Last 7 days, barriers with specific fixes, one focus; *Review with Claude* shares a text summary | Goal review, problem solving |
 | Form check | On-phone MediaPipe Pose from a side-on clip: reps, depth/ROM, rep-to-rep consistency, tempo, half reps; still frames can be shared to Claude | Single-camera 2D knee angle ~7° error vs motion capture, side view only |
-| Garmin | Steps, sleep, resting HR, weight via Health Connect: Android app only | — |
+| Garmin | Steps, sleep, resting HR, weight via Health Connect: Android app only (Releases) | Steps and mortality are observational associations |
 
 Deliberately left out: AI photo calorie counting (inaccurate), readiness/HRV scores, camera bar-speed, social features.
 
@@ -26,7 +26,7 @@ Deliberately left out: AI photo calorie counting (inaccurate), readiness/HRV sco
 - `js/nutrition.js` food maths, search, maintenance learning · `js/foods-db.js` AFCD subset
 - `js/pose.js` form-check analysis · `js/ui*.js` screens · `js/health.js` Health Connect (Android app)
 - `vendor/mediapipe/` MediaPipe Tasks Vision 1.4.0 + pose model (Apache-2.0), loaded only when you open form check
-- `android/` Capacitor wrapper for Health Connect; built by GitHub Actions
+- `android-app/` Capacitor wrapper (Health Connect, native sharing). GitHub Actions builds the APK into Releases on every change; it loads this site, so web updates arrive without reinstalling
 
 ## Tests
 `cd tests && npm install && npm test` (Node + jsdom + fake-indexeddb). Suites cover the engine, storage, the whole UI,

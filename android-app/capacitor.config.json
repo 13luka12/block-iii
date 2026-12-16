@@ -1,0 +1,14 @@
+{
+  "appId": "io.github.l13luka12.blockiii",
+  "appName": "Block III",
+  "webDir": "www",
+  "server": {
+    "url": "https://13luka12.github.io/block-iii/",
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

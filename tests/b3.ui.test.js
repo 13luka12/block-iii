@@ -232,5 +232,24 @@ const DAY = 864e5;
   t('all Block III data survives restart', after.foodLog.length === JSON.parse(snapshot).foodLog.length && after.plan && after.checkins.length === 1 && after.sleep.length >= 1 && !!after.active);
   ['home', 'food', 'progress', 'programs', 'more', 'checkin', 'form'].forEach(v => { A.ui.view = v; A.w.__app.render(); });
   t('every view renders without errors', A.errors.length === 0, A.errors);
+  // ---------- inside the Android app (Capacitor): native share + Health Connect sync
+  const shares = [], writes = [];
+  const iso2 = h => new Date(Date.now() - h * 36e5).toISOString();
+  A.w.Capacitor = { isNativePlatform: () => true, Plugins: {
+    Filesystem: { writeFile: o => { writes.push(o); return Promise.resolve({ uri: 'file:///cache/' + o.path }); } },
+    Share: { share: o => { shares.push(o); return Promise.resolve({}); } },
+    Health: {
+      isAvailable: () => Promise.resolve({ available: true }), requestAuthorization: o => Promise.resolve({ readAuthorized: o.read }),
+      queryAggregated: o => Promise.resolve({ samples: o.dataType === 'steps' ? [{ startDate: iso2(30), value: 9100 }] : [{ startDate: iso2(30), value: 51 }] }),
+      readSamples: o => Promise.resolve({ samples: o.dataType === 'weight' ? [{ startDate: iso2(50), value: 81.7, platformId: 'n1' }] : [] })
+    } } };
+  A.click('[data-act="nav"][data-v="more"]'); await A.settle();
+  t('Android app shows Garmin connect button', !!A.$('[data-act="hc-sync"]') && !A.text().includes('Get the Android app'));
+  A.click('[data-act="hc-sync"]'); await A.settle(120);
+  const syncd = A.state();
+  t('Health Connect sync stores steps and sets connected', syncd.daily.some(d => d.steps === 9100) && syncd.healthSync.connected && syncd.healthSync.lastSync > 0, syncd.healthSync);
+  A.click('[data-act="share-backup"]'); await A.settle(120);
+  t('backup goes through native file + share', writes.length === 1 && /block-iii-backup-.*\.json/.test(writes[0].path) && shares.length === 1 && shares[0].files[0].startsWith('file:///cache/'), [writes.length, shares.length]);
+  t('backup marked done', A.state().lastBackupAt > 0);
   done('block-iii ui');
 })();

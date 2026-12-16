@@ -1,0 +1,20 @@
+{
+  "name": "block-iii-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Android wrapper for Block III: same web app, plus Health Connect (Garmin) and native file sharing.",
+  "scripts": {
+    "web": "node copy-web.js",
+    "sync": "node copy-web.js && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.0",
+    "@capgo/capacitor-health": "9.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0"
+  }
+}

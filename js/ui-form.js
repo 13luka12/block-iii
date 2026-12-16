@@ -190,12 +190,8 @@
     const text = 'Form check from my training app (single phone camera, side-on, MediaPipe pose). Exercise: ' + d.name + '. ' +
       (r.ok ? r.count + ' reps; ' + r.label.toLowerCase() + ' median ' + r.endMedian + '° (±' + r.endSd + '° between reps), ROM ' + r.romMedian + '°, lowering ' + r.lowering + ' s, lifting ' + r.lifting + ' s' + (r.shortReps ? ', ' + r.shortReps + ' short reps' : '') + (r.belowParallel != null ? ', hip below knee on ' + r.belowParallel + '/' + r.count + ' reps' : '') + '. Camera ' + (r.view.ok ? 'side-on' : 'not fully side-on') + '. ' : '') +
       'Attached: still frames at my fullest and shortest reps. Please critique my technique from the frames, say what the numbers suggest, and give me one or two cues to try next session. Be honest about what can\'t be judged from stills.';
-    const files = (j.shots || []).map((s, i) => new File([s.blob], 'form-' + d.id + '-' + (i + 1) + '.jpg', { type: 'image/jpeg' }));
-    if (navigator.canShare && files.length && navigator.canShare({ files })) {
-      return navigator.share({ files, text, title: 'Form check: ' + d.name }).catch(() => {});
-    }
-    if (navigator.share) return navigator.share({ text, title: 'Form check: ' + d.name }).catch(() => {});
-    b.toast('Sharing isn\'t available in this browser');
+    const items = (j.shots || []).map((s, i) => ({ blob: s.blob, name: 'form-' + d.id + '-' + (i + 1) + '.jpg' }));
+    return window.B3Native.shareFiles(items, 'Form check: ' + d.name, text).catch(err => { if (err && err.message === 'share-unavailable') b.toast('Sharing isn\'t available here'); });
   }
   function reset() { if (job && job.url) URL.revokeObjectURL(job.url); if (job && job.shots) job.shots.forEach(s => URL.revokeObjectURL(s.url)); job = null; }
 

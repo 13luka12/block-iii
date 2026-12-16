@@ -1,0 +1,21 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['android-app/**']
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run all suites (Sydney time)
+        working-directory: tests
+        env:
+          TZ: Australia/Sydney
+        run: npm ci --no-audit --no-fund && npm test
