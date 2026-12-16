@@ -1,0 +1,11 @@
+{
+  "name": "block-ii-tests",
+  "private": true,
+  "scripts": {
+    "test": "node engine.test.js && node store.test.js && node ui.test.js && node multi.test.js && node sim.test.js && node weight.test.js && node quick.test.js && node nutrition.test.js && node pose.test.js && node b3.ui.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^24.0.0",
+    "fake-indexeddb": "^6.0.0"
+  }
+}

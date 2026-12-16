@@ -1,0 +1,447 @@
+/* Food: daily log with calories, protein, carbs, fat and fibre against targets.
+   Sources: Australian Food Composition Database (offline, bundled), Open Food Facts (barcode and online
+   search, needs signal), your own foods, saved meals and quick-add. Each log entry keeps its own copy of
+   the numbers, so editing or deleting a food never changes past days. */
+(function () {
+  'use strict';
+  const X = window.B3EXT, N = window.Nutrition, DB = window.FOOD_DB || { rows: [] };
+  const B = () => window.B3;
+  const S = () => B().state;
+  const ui = () => B().ui;
+  const live = k => N.live(S()[k], S().deleted);
+  const touch = o => { o.updatedAt = Date.now(); return o; };
+  const OFF = 'https://world.openfoodfacts.org';
+  const OFF_FIELDS = 'code,product_name,product_name_en,brands,nutriments,serving_size,serving_quantity';
+  const MEALS = [['b', 'Breakfast'], ['l', 'Lunch'], ['d', 'Dinner'], ['s', 'Snacks']];
+  const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 'b' : h < 15 ? 'l' : h >= 17 && h < 22 ? 'd' : 's'; };
+  let dbFoods = null;
+  const dbList = () => dbFoods || (dbFoods = DB.rows.map(N.fromDbRow));
+  const fmtG = g => (g == null ? '' : (Math.round(g * 10) / 10) + ' g');
+  const day = () => ui().foodDay || N.dayKey(Date.now());
+
+  function findFood(id) {
+    if (!id) return null;
+    if (id.indexOf('db:') === 0) return dbList().find(f => f.id === id) || null;
+    return live('foods').find(f => f.id === id) || null;
+  }
+
+  // ---------------------------------------------------------- main view
+  function bars(t, tg) {
+    const row = (label, v, target, unit, cls) => '<div class="mrow"><span>' + label + '</span><i class="mbar ' + (cls || '') + '"><b style="width:' + (target > 0 ? Math.min(100, Math.round(v / target * 100)) : 0) + '%"></b></i>' +
+      '<span class="num">' + Math.round(v) + '<small> / ' + target + unit + '</small></span></div>';
+    return row('Protein', t.p, tg.p, ' g', 'p') + row('Carbs', t.c, tg.c, ' g', 'c') + row('Fat', t.f, tg.f, ' g', 'f') + row('Fibre', t.fib, tg.fib, ' g', 'fib');
+  }
+  function viewFood() {
+    const b = B(), st = S(), k = day(), now = Date.now(), isToday = k === N.dayKey(now);
+    const log = live('foodLog').filter(e => e.day === k).sort((a, c) => (a.at || 0) - (c.at || 0));
+    const t = N.dayTotals(log, k), tg = N.targets(st, now);
+    let h = '<section class="card"><div class="dayhead"><button class="icon-btn" data-act="food-day" data-d="-1" aria-label="Previous day">' + b.ICON.left + '</button>' +
+      '<div><b>' + (isToday ? 'Today' : b.fmtDate(N.keyDate(k))) + '</b></div>' +
+      '<button class="icon-btn" data-act="food-day" data-d="1" aria-label="Next day"' + (isToday ? ' disabled' : '') + '>' + b.ICON.right + '</button></div>';
+    if (!tg.ready) {
+      h += '<p class="muted">Set your targets first: it needs your height, birth year and a weigh-in to estimate maintenance.</p><button class="btn big" data-act="food-targets">Set targets</button></section>';
+      return h + entriesHtml(log, k);
+    }
+    const left = tg.kcal - t.kcal;
+    h += '<div class="kcal-big"><div><b class="num">' + t.kcal + '</b><small>eaten</small></div><div class="ring" style="--p:' + Math.min(100, Math.round(t.kcal / tg.kcal * 100)) + '"><span class="num">' + Math.abs(left) + '</span><small>' + (left >= 0 ? 'kcal left' : 'kcal over') + '</small></div><div><b class="num">' + tg.kcal + '</b><small>target</small></div></div>' +
+      bars(t, tg) +
+      '<div class="row-between foot"><button class="link" data-act="food-targets">' + b.esc(N.GOALS[tg.goal].label) + ' · maintenance ' + tg.m.tdee + '</button>' +
+      (t.p < tg.proteinMin && isToday && new Date().getHours() >= 17 ? '<span class="chip warn">' + Math.round(tg.proteinMin - t.p) + ' g protein to go</span>' : '') + '</div></section>';
+    h += '<div class="btn-row sticky-add"><button class="btn" data-act="food-add">' + b.ICON.plus + ' Add food</button><button class="btn ghost" data-act="food-scan">Scan barcode</button></div>';
+    h += entriesHtml(log, k);
+    const skip = (st.nutrition && st.nutrition.skipDays) || {};
+    if (log.length) {
+      h += '<section class="card"><label class="chk"><input type="checkbox" data-food-skip="' + k + '"' + (skip[k] ? ' checked' : '') + '> I didn\'t log everything this day</label>' +
+        '<p class="muted small">Incomplete days are left out when the app learns your maintenance, so they can\'t skew it.</p>' +
+        '<button class="btn ghost" data-act="meal-save-open">Save this day\'s food as a meal</button></section>';
+    } else {
+      const y = N.addDays(k, -1), ylog = live('foodLog').filter(e => e.day === y);
+      if (ylog.length) h += '<button class="btn ghost" data-act="food-copy" data-from="' + y + '">Copy yesterday (' + ylog.length + ' items)</button>';
+    }
+    h += maintenanceCard(tg);
+    return h;
+  }
+  function entriesHtml(log, k) {
+    const b = B();
+    if (!log.length) return '<section class="card center"><p class="muted">Nothing logged ' + (k === N.dayKey(Date.now()) ? 'yet today' : 'on this day') + '.</p></section>';
+    return MEALS.map(m => {
+      const items = log.filter(e => (e.meal || 's') === m[0]);
+      if (!items.length) return '';
+      const kc = items.reduce((t, e) => t + (e.n.kcal || 0), 0), p = items.reduce((t, e) => t + (e.n.p || 0), 0);
+      return '<section class="card meal"><div class="row-between"><div class="eyebrow">' + m[1] + '</div><span class="muted small num">' + Math.round(kc) + ' kcal · ' + Math.round(p) + ' g P</span></div>' +
+        items.map(e => '<button class="li fe" data-act="food-edit" data-id="' + b.esc(e.id) + '"><span><b>' + b.esc(e.name) + '</b><br><small class="muted">' + (e.g != null ? fmtG(e.g) : 'Quick add') + (e.brand ? ' · ' + b.esc(e.brand) : '') + '</small></span>' +
+          '<span class="num small">' + Math.round(e.n.kcal) + ' kcal<br><small class="muted">' + Math.round(e.n.p) + ' P · ' + Math.round(e.n.c) + ' C · ' + Math.round(e.n.f) + ' F</small></span></button>').join('') + '</section>';
+    }).join('');
+  }
+  function maintenanceCard(tg) {
+    const m = tg.m, b = B();
+    const need = [];
+    if (m.loggedDays < 10) need.push((10 - m.loggedDays) + ' more fully logged days');
+    if (m.weighDays < 6) need.push((6 - m.weighDays) + ' more weigh-ins');
+    else if (m.span < 10) need.push('weigh-ins spread over 10+ days');
+    const g = N.guard(tg.goal, m.rate, m.kg);
+    return '<section class="card"><div class="eyebrow">How your targets are set</div>' +
+      '<div class="li"><span>Maintenance</span><b class="num">' + m.tdee + ' kcal</b></div>' +
+      '<div class="li"><span>Learned from your logging</span><b class="num">' + (m.est ? m.est + ' kcal · ' + Math.round(m.conf * 100) + '% weight' : 'Not yet') + '</b></div>' +
+      (need.length ? '<p class="muted small">Needs ' + need.join(' and ') + ' in the last 4 weeks. Until then it uses the Mifflin-St Jeor formula, which is typically within about 10% for most people.</p>'
+        : '<p class="muted small">Your average intake on fully logged days, corrected for what your weight trend did (about 7,700 kcal per kg). Logging habits are built in: if you under-log consistently, the target adjusts to match.</p>') +
+      (g ? '<div class="insight ' + (g.level === 'ok' ? 'good' : 'warn') + '"><p>' + b.esc(g.text) + '</p></div>' : '') + '</section>';
+  }
+
+  // ---------------------------------------------------------- add sheet
+  function addSheet() {
+    const b = B(), q = ui().foodQ || '', tab = ui().foodTab || 'recent';
+    let h = '<div class="eyebrow">Add to ' + (day() === N.dayKey(Date.now()) ? 'today' : b.fmtShort(N.keyDate(day()))) + '</div><h2>Add food</h2>' +
+      '<input id="food-q" class="search" type="search" placeholder="Search foods, e.g. chicken breast grilled" value="' + b.esc(q) + '" autocomplete="off">' +
+      '<div class="btn-row tight"><button class="btn-sm ghost" data-act="food-scan">Scan</button><button class="btn-sm ghost" data-act="food-quick">Quick add</button><button class="btn-sm ghost" data-act="food-new">New food</button></div>';
+    h += '<div id="food-results">' + resultsHtml() + '</div>';
+    return h;
+  }
+  function resultsHtml() {
+    const b = B(), q = (ui().foodQ || '').trim();
+    const mine = live('foods');
+    if (q.length >= 2) {
+      const rec = N.recents(live('foodLog'), 40).map(e => findFood(e.foodId)).filter(Boolean);
+      const res = N.search(q, [mine, rec, dbList()], 40);
+      let h = res.map(foodRow).join('') || '<p class="muted small">No match in your foods or the Australian food database.</p>';
+      h += '<button class="btn ghost" data-act="food-online">Search packaged foods online</button>';
+      if (ui().foodOnline && ui().foodOnline.q === q) h += onlineHtml();
+      return h;
+    }
+    const tab = ui().foodTab || 'recent';
+    let h = '<div class="chips">' + [['recent', 'Recent'], ['mine', 'My foods'], ['meals', 'Meals']].map(t => '<button class="chipb ' + (tab === t[0] ? 'on' : '') + '" data-act="food-tab" data-t="' + t[0] + '">' + t[1] + '</button>').join('') + '</div>';
+    if (tab === 'recent') {
+      const rec = N.recents(live('foodLog'), 15);
+      h += rec.length ? rec.map(e => '<button class="li pick" data-act="food-pick-recent" data-id="' + b.esc(e.id) + '"><span><b>' + b.esc(e.name) + '</b><br><small class="muted">' + (e.g != null ? 'last: ' + fmtG(e.g) : 'Quick add') + '</small></span><span class="num small muted">' + Math.round(e.n.kcal) + ' kcal</span></button>').join('')
+        : '<p class="muted small">Foods you log show up here for one-tap re-adding.</p>';
+    } else if (tab === 'mine') {
+      h += mine.length ? mine.slice().sort((a, c) => a.name.localeCompare(c.name)).map(foodRow).join('') : '<p class="muted small">Scanned and custom foods are saved here.</p>';
+    } else {
+      const meals = live('meals');
+      h += meals.length ? meals.map(m => {
+        const kc = m.items.reduce((t, i) => t + i.n.kcal, 0), p = m.items.reduce((t, i) => t + i.n.p, 0);
+        return '<div class="li"><span><b>' + b.esc(m.name) + '</b><br><small class="muted">' + m.items.length + ' items · ' + Math.round(kc) + ' kcal · ' + Math.round(p) + ' g P</small></span>' +
+          '<span><button class="btn-sm" data-act="meal-add" data-id="' + b.esc(m.id) + '">Add</button><button class="btn-sm ghost danger" data-act="meal-del" data-id="' + b.esc(m.id) + '" data-confirm="Delete?">✕</button></span></div>';
+      }).join('') : '<p class="muted small">Save a day\'s food as a meal from the Food page, then add it here in one tap.</p>';
+    }
+    return h;
+  }
+  function foodRow(f) {
+    const b = B();
+    return '<button class="li pick" data-act="food-pick" data-id="' + b.esc(f.id) + '"><span><b>' + b.esc(f.name) + '</b><br><small class="muted">' +
+      (f.brand ? b.esc(f.brand) + ' · ' : '') + (f.src === 'db' ? 'AFCD' : f.src === 'off' ? 'Packaged' : 'Mine') + ' · per 100 g: ' + Math.round(f.per.p) + ' P · ' + Math.round(f.per.c) + ' C · ' + Math.round(f.per.f) + ' F</small></span>' +
+      '<span class="num small muted">' + f.per.kcal + '<br><small>kcal/100g</small></span></button>';
+  }
+  function onlineHtml() {
+    const o = ui().foodOnline, b = B();
+    if (o.loading) return '<p class="muted small">Searching Open Food Facts…</p>';
+    if (o.error) return '<p class="muted small">' + b.esc(o.error) + '</p>';
+    return o.items.length ? '<div class="eyebrow pad">Packaged foods (Open Food Facts)</div>' + o.items.map((f, i) => '<button class="li pick" data-act="food-pick-online" data-i="' + i + '"><span><b>' + b.esc(f.name) + '</b><br><small class="muted">' + b.esc(f.brand || '') + ' · per 100 g: ' + Math.round(f.per.p) + ' P · ' + Math.round(f.per.c) + ' C · ' + Math.round(f.per.f) + ' F</small></span><span class="num small muted">' + f.per.kcal + '<br><small>kcal/100g</small></span></button>').join('')
+      : '<p class="muted small">No packaged foods found. Try the brand name, or scan the barcode.</p>';
+  }
+  function refreshResults() { const el = document.getElementById('food-results'); if (el) el.innerHTML = resultsHtml(); }
+
+  function fetchJson(url, ms) {
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const t = setTimeout(() => ctl && ctl.abort(), ms || 9000);
+    return fetch(url, ctl ? { signal: ctl.signal } : {}).then(r => { clearTimeout(t); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .catch(e => { clearTimeout(t); throw e; });
+  }
+  function searchOnline() {
+    const q = (ui().foodQ || '').trim();
+    if (q.length < 2) return;
+    if (!navigator.onLine) { ui().foodOnline = { q, error: 'You\'re offline. The built-in Australian food list still works.' }; return refreshResults(); }
+    ui().foodOnline = { q, loading: true }; refreshResults();
+    const url = OFF + '/cgi/search.pl?search_terms=' + encodeURIComponent(q) + '&search_simple=1&action=process&json=1&page_size=20&tagtype_0=countries&tag_contains_0=contains&tag_0=australia&fields=' + OFF_FIELDS;
+    fetchJson(url, 12000).then(d => {
+      const items = (d.products || []).map(p => N.fromOff(p, p.code)).filter(f => f && N.plausible(f.per));
+      ui().foodOnline = { q, items };
+    }).catch(() => { ui().foodOnline = { q, error: 'Online search didn\'t respond. Open Food Facts limits searches to about 10 a minute: try again shortly, or scan the barcode.' }; })
+      .then(() => { if (ui().sheet && ui().sheet.type === 'food-add') refreshResults(); });
+  }
+
+  // ---------------------------------------------------------- amount sheet
+  function amountSheet(s) {
+    const b = B();
+    const f = s.food;
+    const editing = s.entryId ? live('foodLog').find(e => e.id === s.entryId) : null;
+    if (!f && editing && editing.g == null) return quickSheet(s);
+    const d = ui().amt || (ui().amt = { g: editing ? editing.g : f.serve ? f.serve.g : 100, meal: editing ? editing.meal : mealNow() });
+    const n = N.scale(f.per, +d.g || 0);
+    const quick = [f.serve ? [f.serve.g, '1 serve'] : null, f.serve ? [f.serve.g * 2, '2 serves'] : null, [50], [100], [150], [200]].filter(Boolean);
+    return '<div class="eyebrow">' + (f.src === 'db' ? 'Australian Food Composition Database' : f.src === 'off' ? 'Open Food Facts' : 'My food') + '</div><h2>' + b.esc(f.name) + '</h2>' +
+      (f.brand ? '<p class="muted small">' + b.esc(f.brand) + '</p>' : '') +
+      '<div class="steppers"><div class="stepper"><label for="amt-g">Amount (grams' + (f.liquid ? ' or mL' : '') + ')</label><div class="st-row"><button data-act="amt-step" data-d="-10" aria-label="Less">−</button>' +
+      '<input id="amt-g" type="text" inputmode="decimal" autocomplete="off" value="' + b.esc(d.g) + '"><button data-act="amt-step" data-d="10" aria-label="More">+</button></div></div></div>' +
+      '<div class="chips">' + quick.map(q => '<button class="chipb" data-act="amt-set" data-g="' + q[0] + '">' + (q[1] ? q[1] + ' (' + q[0] + ' g)' : q[0] + ' g') + '</button>').join('') + '</div>' +
+      '<div id="amt-preview" class="macro-prev">' + previewHtml(n) + '</div>' +
+      '<div class="chips">' + MEALS.map(m => '<button class="chipb ' + (d.meal === m[0] ? 'on' : '') + '" data-act="amt-meal" data-m="' + m[0] + '">' + m[1] + '</button>').join('') + '</div>' +
+      '<button class="btn big" data-act="amt-save">' + (editing ? 'Save' : 'Add') + '</button>' +
+      (editing ? '<button class="btn ghost danger" data-act="food-del" data-id="' + b.esc(editing.id) + '">Delete entry</button>' : '') +
+      (f.src !== 'db' && !editing ? '<button class="link" data-act="food-serve" data-id="' + b.esc(f.id) + '">Set serve size to this amount</button>' : '') +
+      (f.src === 'off' && !N.plausible(f.per) ? '<div class="insight warn"><p>The label\'s energy doesn\'t add up from its protein, carbs and fat. Check the pack before relying on it.</p></div>' : '');
+  }
+  const previewHtml = n => '<b class="num">' + n.kcal + ' kcal</b><span class="num">' + n.p + ' g protein · ' + n.c + ' g carbs · ' + n.f + ' g fat · ' + n.fib + ' g fibre</span>';
+
+  function quickSheet(s) {
+    const b = B(), editing = s && s.entryId ? live('foodLog').find(e => e.id === s.entryId) : null;
+    const d = ui().qa || (ui().qa = editing ? { name: editing.name, kcal: editing.n.kcal, p: editing.n.p, c: editing.n.c, f: editing.n.f, meal: editing.meal } : { name: '', kcal: '', p: '', c: '', f: '', meal: mealNow() });
+    const fld = (id, label, v) => '<label class="field"><span class="small muted">' + label + '</span><input id="qa-' + id + '" type="text" inputmode="decimal" autocomplete="off" value="' + b.esc(v) + '"></label>';
+    return '<div class="eyebrow">Quick add</div><h2>' + (editing ? 'Edit entry' : 'Just the numbers') + '</h2>' +
+      '<label class="field"><span class="small muted">Name (optional)</span><input id="qa-name" type="text" maxlength="40" value="' + b.esc(d.name) + '" placeholder="e.g. Restaurant dinner"></label>' +
+      '<div class="gform">' + fld('kcal', 'Calories', d.kcal) + fld('p', 'Protein g', d.p) + fld('c', 'Carbs g', d.c) + fld('f', 'Fat g', d.f) + '</div>' +
+      '<div class="chips">' + MEALS.map(m => '<button class="chipb ' + (d.meal === m[0] ? 'on' : '') + '" data-act="qa-meal" data-m="' + m[0] + '">' + m[1] + '</button>').join('') + '</div>' +
+      '<button class="btn big" data-act="qa-save"' + (editing ? ' data-id="' + b.esc(editing.id) + '"' : '') + '>' + (editing ? 'Save' : 'Add') + '</button>' +
+      (editing ? '<button class="btn ghost danger" data-act="food-del" data-id="' + b.esc(editing.id) + '">Delete entry</button>' : '') +
+      '<p class="muted small">Leave calories empty to work them out from protein, carbs and fat.</p>';
+  }
+
+  // ---------------------------------------------------------- new food
+  function newFoodSheet(s) {
+    const b = B(), d = ui().nf || (ui().nf = { name: '', brand: '', basis: '100', serveG: '', kcal: '', p: '', c: '', f: '', fib: '', barcode: s.barcode || '' });
+    const fld = (id, label, v, mode) => '<label class="field"><span class="small muted">' + label + '</span><input id="nf-' + id + '" type="text" inputmode="' + (mode || 'decimal') + '" autocomplete="off" value="' + b.esc(v) + '"></label>';
+    return '<div class="eyebrow">New food</div><h2>From the label</h2>' +
+      (d.barcode ? '<p class="muted small">Barcode ' + b.esc(d.barcode) + ' wasn\'t found online. Add it once and it\'s saved on this phone.</p>' : '') +
+      '<label class="field"><span class="small muted">Name</span><input id="nf-name" type="text" maxlength="60" value="' + b.esc(d.name) + '"></label>' +
+      '<label class="field"><span class="small muted">Brand (optional)</span><input id="nf-brand" type="text" maxlength="40" value="' + b.esc(d.brand) + '"></label>' +
+      '<div class="chips">' + [['100', 'Per 100 g'], ['serve', 'Per serve']].map(x => '<button class="chipb ' + (d.basis === x[0] ? 'on' : '') + '" data-act="nf-basis" data-v="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' +
+      '<div class="gform">' + (d.basis === 'serve' ? fld('serveG', 'Serve size g', d.serveG) : '') + fld('kcal', 'Calories', d.kcal) + fld('p', 'Protein g', d.p) + fld('c', 'Carbs g', d.c) + fld('f', 'Fat g', d.f) + fld('fib', 'Fibre g', d.fib) + '</div>' +
+      '<p class="muted small">Australian labels list energy in kJ: divide by 4.184 for calories (e.g. 1,000 kJ = 239 kcal). Use the per-100 g column where you can.</p>' +
+      '<button class="btn big" data-act="nf-save">Save food</button>';
+  }
+
+  // ---------------------------------------------------------- barcode scanner
+  let scan = null;
+  function scanSheet() {
+    const b = B(), sup = 'BarcodeDetector' in window;
+    return '<div class="eyebrow">Barcode</div><h2>Scan a packet</h2>' +
+      (sup ? '<div class="scanbox"><video id="scan-v" playsinline muted></video><i class="scanline"></i></div><p class="muted small" id="scan-msg">Point the camera at the barcode.</p>'
+        : '<p class="muted small">This browser can\'t read barcodes from the camera. Type the numbers under the barcode instead.</p>') +
+      '<div class="row-gap"><input id="scan-code" type="text" inputmode="numeric" placeholder="Barcode numbers" autocomplete="off"><button class="btn-sm" data-act="scan-go">Look up</button></div>';
+  }
+  function scanAttach() {
+    const v = document.getElementById('scan-v');
+    const open = ui().sheet && ui().sheet.type === 'food-scan';
+    if (!open) return scanStop();
+    if (!v || !('BarcodeDetector' in window)) return;
+    if (!scan) {
+      scan = { stream: null, timer: null, det: null, busy: false };
+      let det;
+      try { det = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] }); } catch (e) { det = null; }
+      scan.det = det;
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then(stream => {
+        if (!scan) { stream.getTracks().forEach(t => t.stop()); return; }
+        scan.stream = stream; scanAttach();
+      }).catch(() => { const m = document.getElementById('scan-msg'); if (m) m.textContent = 'Camera unavailable. Type the barcode numbers instead.'; });
+      return;
+    }
+    if (scan.stream && v.srcObject !== scan.stream) { v.srcObject = scan.stream; v.play().catch(() => {}); }
+    if (!scan.timer && scan.det) {
+      scan.timer = setInterval(() => {
+        const vv = document.getElementById('scan-v');
+        if (!scan || scan.busy || !vv || vv.readyState < 2) return;
+        scan.busy = true;
+        scan.det.detect(vv).then(codes => {
+          if (scan) scan.busy = false;
+          const c = codes && codes[0] && codes[0].rawValue;
+          if (c) { try { navigator.vibrate && navigator.vibrate(60); } catch (e) { /* ignore */ } lookup(c); }
+        }).catch(() => { if (scan) scan.busy = false; });
+      }, 250);
+    }
+  }
+  function scanStop() {
+    if (!scan) return;
+    clearInterval(scan.timer);
+    if (scan.stream) scan.stream.getTracks().forEach(t => t.stop());
+    scan = null;
+  }
+  function lookup(code) {
+    code = String(code).replace(/\D/g, '');
+    if (code.length < 8) return B().toast('That doesn\'t look like a barcode');
+    scanStop();
+    const mine = live('foods').find(f => f.barcode === code);
+    if (mine) return openAmount(mine);
+    B().toast('Looking up ' + code + '…');
+    fetchJson(OFF + '/api/v2/product/' + code + '.json?fields=' + OFF_FIELDS, 9000).then(d => {
+      const f = d && d.status === 1 ? N.fromOff(d.product, code) : null;
+      if (!f) { ui().nf = null; B().sheet('food-new', { barcode: code }); return B().toast('Not in Open Food Facts yet. Add it from the label'); }
+      S().foods.push(touch(f)); B().save();
+      openAmount(f);
+    }).catch(() => { ui().nf = null; B().sheet('food-new', { barcode: code }); B().toast(navigator.onLine ? 'Lookup failed. Add it from the label' : 'You\'re offline. Add it from the label'); });
+  }
+
+  // ---------------------------------------------------------- saving
+  function openAmount(f, entryId) { ui().amt = null; B().sheet('food-amount', { food: f, entryId: entryId || null }); }
+  function addEntry(f, g, meal) {
+    const now = Date.now();
+    const k = day(), at = k === N.dayKey(now) ? now : N.keyDate(k).getTime() + 12 * 36e5;
+    const e = touch({ id: 'fl-' + B().uid(), at, day: k, meal, foodId: f.id, name: f.name, brand: f.brand || '', g: Math.round(g * 10) / 10, n: N.scale(f.per, g) });
+    S().foodLog.push(e);
+    return e;
+  }
+  const numIn = v => { const x = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(x) ? x : null; };
+
+  function targetsSheet() {
+    const b = B(), st = S(), p = st.profile || {}, ns = st.nutrition || {};
+    const d = ui().tgt || (ui().tgt = { sex: p.sex || 'm', birthYear: p.birthYear || '', heightCm: p.heightCm || '', activity: p.activity || 1.55, goal: ns.goal || 'recomp', proteinPerKg: ns.proteinPerKg || 1.8, kcalManual: ns.kcalManual || '' });
+    const kg = N.latestWeight(st.weighIns, st.deleted, st.settings && st.settings.bodyweight);
+    const tmp = { profile: { sex: d.sex, birthYear: +d.birthYear, heightCm: +d.heightCm, activity: +d.activity }, nutrition: { goal: d.goal, proteinPerKg: +d.proteinPerKg, kcalManual: +d.kcalManual || null, skipDays: ns.skipDays }, weighIns: st.weighIns, foodLog: st.foodLog, deleted: st.deleted, settings: st.settings };
+    const tg = N.targets(tmp, Date.now());
+    return '<div class="eyebrow">Food targets</div><h2>About you</h2>' +
+      '<div class="chips">' + [['m', 'Male'], ['f', 'Female']].map(x => '<button class="chipb ' + (d.sex === x[0] ? 'on' : '') + '" data-act="tgt-set" data-k="sex" data-v="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' +
+      '<div class="gform"><label class="field"><span class="small muted">Birth year</span><input id="tgt-birthYear" type="text" inputmode="numeric" value="' + b.esc(d.birthYear) + '"></label>' +
+      '<label class="field"><span class="small muted">Height cm</span><input id="tgt-heightCm" type="text" inputmode="numeric" value="' + b.esc(d.heightCm) + '"></label></div>' +
+      '<div class="li"><span>Weight (7-day average)</span><b class="num">' + (kg ? kg + ' kg' : '<button class="link" data-act="nav" data-v="weight">Log a weigh-in</button>') + '</b></div>' +
+      '<div class="eyebrow pad">Daily activity outside the gym</div>' + N.ACTIVITY.map(a => '<button class="li pick ' + (+d.activity === a.v ? 'picked' : '') + '" data-act="tgt-set" data-k="activity" data-v="' + a.v + '"><span><b>' + a.label + '</b><br><small class="muted">' + a.desc + '</small></span><span>' + (+d.activity === a.v ? '✓' : '') + '</span></button>').join('') +
+      '<div class="eyebrow pad">Goal</div><div class="chips wrap">' + Object.keys(N.GOALS).map(g => '<button class="chipb ' + (d.goal === g ? 'on' : '') + '" data-act="tgt-set" data-k="goal" data-v="' + g + '">' + N.GOALS[g].label + '</button>').join('') + '</div>' +
+      '<div class="eyebrow pad">Protein per kg of bodyweight</div><div class="chips">' + [1.6, 1.8, 2.0, 2.2].map(v => '<button class="chipb ' + (+d.proteinPerKg === v ? 'on' : '') + '" data-act="tgt-set" data-k="proteinPerKg" data-v="' + v + '">' + v.toFixed(1) + ' g</button>').join('') + '</div>' +
+      '<p class="muted small">1.6 g/kg is where extra protein stopped adding muscle in the largest meta-analysis (49 trials); the upper end of its confidence range was about 2.2. 1.8 leaves room for logging error.</p>' +
+      '<label class="field"><span class="small muted">Fixed calorie target (optional, overrides the estimate)</span><input id="tgt-kcalManual" type="text" inputmode="numeric" value="' + b.esc(d.kcalManual) + '" placeholder="leave empty to auto-adjust"></label>' +
+      '<div class="insight" id="tgt-preview">' + (tg.ready ? '<b>' + tg.kcal + ' kcal · ' + tg.p + ' g protein · ' + tg.c + ' g carbs · ' + tg.f + ' g fat</b><p>Maintenance estimate ' + tg.m.tdee + ' kcal. It updates itself from your logging and weigh-ins.</p>' : '<p>Fill in birth year and height, and log a weigh-in, to see targets.</p>') + '</div>' +
+      '<button class="btn big" data-act="tgt-save">Save targets</button>';
+  }
+
+  // ---------------------------------------------------------- wiring
+  X.views.food = viewFood;
+  X.sheets['food-add'] = addSheet;
+  X.sheets['food-amount'] = amountSheet;
+  X.sheets['food-quick'] = quickSheet;
+  X.sheets['food-new'] = newFoodSheet;
+  X.sheets['food-scan'] = scanSheet;
+  X.sheets['food-targets'] = targetsSheet;
+  X.sheets['meal-save'] = () => '<div class="eyebrow">Save as meal</div><h2>Name this meal</h2><label class="field"><span class="small muted">Name</span><input id="meal-name" type="text" maxlength="40" placeholder="e.g. Usual breakfast"></label>' +
+    '<p class="muted small">Saves every item logged on this day. Add them all again later in one tap.</p><button class="btn big" data-act="meal-save">Save meal</button>';
+  X.afterRender.push(scanAttach);
+
+  Object.assign(X.actions, {
+    'food-day': ds => { const k = N.addDays(day(), +ds.d), t = N.dayKey(Date.now()); ui().foodDay = k > t ? t : k; B().render(); },
+    'food-add': () => { ui().foodQ = ''; ui().foodOnline = null; B().sheet('food-add'); },
+    'food-tab': ds => { ui().foodTab = ds.t; refreshResults(); },
+    'food-online': searchOnline,
+    'food-pick': ds => { const f = findFood(ds.id); if (f) openAmount(f); },
+    'food-pick-online': ds => {
+      const f = ui().foodOnline.items[+ds.i]; if (!f) return;
+      if (!live('foods').some(x => x.id === f.id)) { S().foods.push(touch(f)); B().save(); }
+      openAmount(f);
+    },
+    'food-pick-recent': ds => {
+      const e = live('foodLog').find(x => x.id === ds.id); if (!e) return;
+      const f = findFood(e.foodId);
+      if (f) { ui().amt = { g: e.g, meal: mealNow() }; return B().sheet('food-amount', { food: f }); }
+      // quick-add entry: repeat it as is
+      S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: Date.now(), day: day(), meal: mealNow(), foodId: null, name: e.name, g: null, n: B().clone(e.n) }));
+      B().save(); B().closeSheet(); B().toast('Added ' + e.name);
+    },
+    'food-edit': ds => {
+      const e = live('foodLog').find(x => x.id === ds.id); if (!e) return;
+      if (e.g == null) { ui().qa = null; return B().sheet('food-quick', { entryId: e.id }); }
+      const f = findFood(e.foodId) || { id: e.foodId, name: e.name, brand: e.brand, src: 'log', per: N.scale(e.n, e.g > 0 ? 100 * 100 / e.g : 0) };
+      ui().amt = { g: e.g, meal: e.meal };
+      B().sheet('food-amount', { food: f, entryId: e.id });
+    },
+    'amt-step': ds => { const d = ui().amt; d.g = Math.max(0, (numIn(d.g) || 0) + +ds.d); updAmt(); },
+    'amt-set': ds => { ui().amt.g = +ds.g; updAmt(); },
+    'amt-meal': ds => { ui().amt.meal = ds.m; B().render(); },
+    'amt-save': () => {
+      const s = ui().sheet, d = ui().amt, g = numIn(d.g);
+      if (!(g > 0 && g <= 5000)) return B().toast('Enter an amount in grams');
+      if (s.entryId) {
+        const e = live('foodLog').find(x => x.id === s.entryId);
+        if (e) { e.g = Math.round(g * 10) / 10; e.meal = d.meal; e.n = N.scale(s.food.per, g); touch(e); }
+      } else addEntry(s.food, g, d.meal);
+      B().save(); ui().amt = null; B().closeSheet();
+      if (!s.entryId) B().toast('Added ' + s.food.name);
+    },
+    'food-serve': ds => {
+      const f = live('foods').find(x => x.id === ds.id), g = numIn(ui().amt.g);
+      if (f && g > 0) { f.serve = { g, label: g + ' g' }; touch(f); B().save(); B().toast('Serve set to ' + g + ' g'); B().render(); }
+    },
+    'food-del': ds => { S().deleted.push(ds.id); B().save(); B().closeSheet(); B().toast('Entry deleted'); },
+    'food-quick': () => { ui().qa = null; B().sheet('food-quick'); },
+    'qa-meal': ds => { ui().qa.meal = ds.m; B().render(); },
+    'qa-save': ds => {
+      const d = ui().qa, p = numIn(d.p) || 0, c = numIn(d.c) || 0, f = numIn(d.f) || 0;
+      let kcal = numIn(d.kcal); if (kcal == null) kcal = p * 4 + c * 4 + f * 9;
+      if (!(kcal > 0 && kcal < 10000)) return B().toast('Enter calories, or protein, carbs and fat');
+      const n = { kcal: Math.round(kcal), p, c, f, fib: 0, na: 0, sat: 0, alc: 0 };
+      if (ds.id) { const e = live('foodLog').find(x => x.id === ds.id); if (e) { e.n = n; e.name = d.name.trim() || 'Quick add'; e.meal = d.meal; touch(e); } }
+      else S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: Date.now(), day: day(), meal: d.meal, foodId: null, name: d.name.trim() || 'Quick add', g: null, n }));
+      B().save(); ui().qa = null; B().closeSheet(); B().toast(ds.id ? 'Saved' : 'Added');
+    },
+    'food-new': () => { ui().nf = null; B().sheet('food-new', {}); },
+    'nf-basis': ds => { ui().nf.basis = ds.v; B().render(); },
+    'nf-save': () => {
+      const d = ui().nf, name = (d.name || '').trim();
+      if (!name) return B().toast('Give the food a name');
+      const sg = d.basis === 'serve' ? numIn(d.serveG) : 100;
+      if (!(sg > 0)) return B().toast('Enter the serve size in grams');
+      const k = 100 / sg, p = (numIn(d.p) || 0) * k, c = (numIn(d.c) || 0) * k, fat = (numIn(d.f) || 0) * k, fib = (numIn(d.fib) || 0) * k;
+      let kcal = numIn(d.kcal); kcal = kcal == null ? p * 4 + c * 4 + fat * 9 + fib * 2 : kcal * k;
+      if (!(kcal >= 0 && kcal <= 950)) return B().toast('Those numbers are above what any food can have per 100 g. Check per serve vs per 100 g');
+      const r1 = v => Math.round(v * 10) / 10;
+      const f = touch({ id: 'my:' + B().uid(), src: 'mine', name, brand: (d.brand || '').trim(), barcode: d.barcode || undefined,
+        per: { kcal: Math.round(kcal), p: r1(p), c: r1(c), f: r1(fat), fib: r1(fib), na: 0, sat: 0, alc: 0 }, serve: d.basis === 'serve' ? { g: sg, label: sg + ' g' } : null });
+      S().foods.push(f); B().save(); ui().nf = null; openAmount(f);
+    },
+    'food-scan': () => B().sheet('food-scan'),
+    'scan-go': () => { const i = document.getElementById('scan-code'); if (i) lookup(i.value); },
+    'food-copy': ds => {
+      const src = live('foodLog').filter(e => e.day === ds.from);
+      src.forEach(e => S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: Date.now(), day: day(), meal: e.meal, foodId: e.foodId, name: e.name, brand: e.brand, g: e.g, n: B().clone(e.n) })));
+      B().save(); B().render(); B().toast('Copied ' + src.length + ' items. Edit anything that changed');
+    },
+    'meal-save-open': () => B().sheet('meal-save'),
+    'meal-save': () => {
+      const i = document.getElementById('meal-name'), name = i && i.value.trim();
+      if (!name) return B().toast('Name the meal');
+      const items = live('foodLog').filter(e => e.day === day()).map(e => ({ foodId: e.foodId, name: e.name, brand: e.brand, g: e.g, meal: e.meal, n: B().clone(e.n) }));
+      S().meals.push(touch({ id: 'meal-' + B().uid(), name, items })); B().save(); B().closeSheet(); B().toast('Meal saved');
+    },
+    'meal-add': ds => {
+      const m = live('meals').find(x => x.id === ds.id); if (!m) return;
+      m.items.forEach(it => S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: Date.now(), day: day(), meal: it.meal || mealNow(), foodId: it.foodId, name: it.name, brand: it.brand, g: it.g, n: B().clone(it.n) })));
+      B().save(); B().closeSheet(); B().toast('Added ' + m.name);
+    },
+    'meal-del': ds => { S().deleted.push(ds.id); B().save(); refreshResults(); },
+    'food-targets': () => { ui().tgt = null; B().sheet('food-targets'); },
+    'tgt-set': ds => { ui().tgt[ds.k] = ds.k === 'sex' || ds.k === 'goal' ? ds.v : +ds.v; B().render(); },
+    'tgt-save': () => {
+      const d = ui().tgt, st = S();
+      const by = +d.birthYear, cm = +d.heightCm, yr = new Date().getFullYear();
+      if (!(by > yr - 100 && by < yr - 14)) return B().toast('Enter your birth year');
+      if (!(cm > 120 && cm < 230)) return B().toast('Enter your height in cm');
+      st.profile = touch({ sex: d.sex, birthYear: by, heightCm: cm, activity: +d.activity });
+      st.nutrition = touch(Object.assign({}, st.nutrition || {}, { goal: d.goal, proteinPerKg: +d.proteinPerKg, kcalManual: +d.kcalManual > 0 ? +d.kcalManual : null }));
+      B().save(); ui().tgt = null; B().closeSheet(); B().toast('Targets saved');
+    }
+  });
+  function updAmt() {
+    const s = ui().sheet, d = ui().amt;
+    const i = document.getElementById('amt-g'); if (i && document.activeElement !== i) i.value = d.g;
+    const p = document.getElementById('amt-preview'); if (p) p.innerHTML = previewHtml(N.scale(s.food.per, numIn(d.g) || 0));
+  }
+  let qT = null;
+  X.inputs.push(t => {
+    if (t.id === 'food-q') { ui().foodQ = t.value; clearTimeout(qT); qT = setTimeout(refreshResults, 120); return true; }
+    if (t.id === 'amt-g' && ui().amt) { ui().amt.g = t.value; updAmt(); return true; }
+    if (t.id && t.id.indexOf('qa-') === 0 && ui().qa) { ui().qa[t.id.slice(3)] = t.value; return true; }
+    if (t.id && t.id.indexOf('nf-') === 0 && ui().nf) { ui().nf[t.id.slice(3)] = t.value; return true; }
+    if (t.id && t.id.indexOf('tgt-') === 0 && ui().tgt) {
+      ui().tgt[t.id.slice(4)] = t.value;
+      return true;
+    }
+    return false;
+  });
+  X.changes.push(t => {
+    if (t.dataset.foodSkip) {
+      const st = S(), k = t.dataset.foodSkip;
+      const ns = st.nutrition = touch(Object.assign({}, st.nutrition || {}));
+      ns.skipDays = Object.assign({}, ns.skipDays || {});
+      if (t.checked) ns.skipDays[k] = 1; else delete ns.skipDays[k];
+      B().save(); return true;
+    }
+    if (t.id && t.id.indexOf('tgt-') === 0 && ui().tgt) { B().render(); return true; }
+    return false;
+  });
+  window.B3Food = { lookup, addEntry, findFood, dbList };
+})();

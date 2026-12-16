@@ -1,0 +1,230 @@
+/* Nutrition engine (pure, unit-tested). Units: per 100 g for foods, kcal, grams, sodium in mg.
+   Targets for a recomposition: eat at maintenance, protein high, fat in the normal range, rest carbohydrate.
+   Maintenance is first estimated from Mifflin-St Jeor x activity, then learned from what you log and
+   what your weight trend does (energy balance), so it corrects for logging habits and for formula error. */
+(function (root) {
+  'use strict';
+  const NUTS = ['kcal', 'p', 'c', 'f', 'fib', 'na', 'sat', 'alc'];
+  const KCAL_PER_KG = 7700;   // energy in 1 kg of body-mass change; an approximation, mostly right for fat
+  const pad = n => (n < 10 ? '0' : '') + n;
+  const round1 = v => Math.round(v * 10) / 10;
+
+  // ---------------------------------------------------------- dates (local days, DST-safe)
+  const dayKey = ts => { const d = new Date(ts); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  const keyDate = k => new Date(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10));
+  const addDays = (k, n) => { const d = keyDate(k); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
+  const daysBetween = (a, b) => Math.round((keyDate(b) - keyDate(a)) / 864e5);
+
+  // ---------------------------------------------------------- foods
+  // A food is { name, per: { kcal, p, c, f, fib, na, sat, alc } per 100 g, serve: { g, label } }.
+  function scale(per, g) {
+    const o = {};
+    NUTS.forEach(k => { const v = (+per[k] || 0) * g / 100; o[k] = k === 'kcal' || k === 'na' ? Math.round(v) : round1(v); });
+    return o;
+  }
+  function fromDbRow(r) {
+    return { id: 'db:' + r[0], src: 'db', name: r[1], per: { kcal: r[2], p: r[3], c: r[4], f: r[5], fib: r[6], na: r[7], sat: r[8], alc: r[9] } };
+  }
+  // Open Food Facts product -> food (per 100 g). Returns null when the label has no usable energy.
+  function fromOff(prod, code) {
+    if (!prod) return null;
+    const n = prod.nutriments || {};
+    const g = k => { const v = parseFloat(n[k]); return isFinite(v) ? v : null; };
+    let kcal = g('energy-kcal_100g');
+    if (kcal == null && g('energy_100g') != null) kcal = g('energy_100g') / 4.184;
+    if (kcal == null) return null;
+    const na = g('sodium_100g') != null ? g('sodium_100g') * 1000 : g('salt_100g') != null ? g('salt_100g') * 400 : 0;
+    const name = (prod.product_name_en || prod.product_name || '').trim() || 'Unnamed product';
+    const brand = (prod.brands || '').split(',')[0].trim();
+    const sq = parseFloat(prod.serving_quantity);
+    return {
+      id: 'off:' + code, src: 'off', barcode: String(code), name, brand,
+      per: { kcal: Math.round(kcal), p: round1(g('proteins_100g') || 0), c: round1(g('carbohydrates_100g') || 0), f: round1(g('fat_100g') || 0),
+        fib: round1(g('fiber_100g') || 0), na: Math.round(na), sat: round1(g('saturated-fat_100g') || 0), alc: round1(g('alcohol_100g') || 0) },
+      serve: sq > 0 && sq < 2000 ? { g: sq, label: (prod.serving_size || sq + ' g').slice(0, 30) } : null
+    };
+  }
+  // Sanity check of label data: energy should roughly match 4/4/9/7 kcal per g (allowing for fibre and rounding).
+  function plausible(per) {
+    const calc = (per.p || 0) * 4 + (per.c || 0) * 4 + (per.f || 0) * 9 + (per.alc || 0) * 7 + (per.fib || 0) * 2;
+    if (per.kcal > 950 || per.kcal < 0) return false;
+    if (calc < 20 && per.kcal < 20) return true;
+    return Math.abs(calc - per.kcal) <= Math.max(25, per.kcal * 0.25);
+  }
+
+  // Search: every word must match; prefer your own foods, recent ones, then shorter generic names.
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
+  // Spelling variants and plurals, so "eggs" finds "Egg" and "yogurt" finds "Yoghurt".
+  const SYN = { yogurt: 'yoghurt', yoghurt: 'yogurt', zucchini: 'courgette', courgette: 'zucchini', capsicum: 'pepper', prawn: 'shrimp', shrimp: 'prawn', mince: 'minced', aubergine: 'eggplant', eggplant: 'aubergine' };
+  function forms(w) {
+    const out = [w];
+    if (w.length > 3 && /ies$/.test(w)) out.push(w.slice(0, -3) + 'y');
+    if (w.length > 3 && /oes$|shes$|ches$/.test(w)) out.push(w.slice(0, -2));
+    if (w.length > 3 && /s$/.test(w) && !/ss$/.test(w)) out.push(w.slice(0, -1));
+    out.slice().forEach(f => { if (SYN[f]) out.push(SYN[f]); });
+    return out;
+  }
+  function search(q, pools, limit) {
+    const words = norm(q).split(' ').filter(Boolean);
+    if (!words.length) return [];
+    const out = [];
+    pools.forEach((pool, pi) => pool.forEach(food => {
+      const hay = ' ' + norm(food.name + ' ' + (food.brand || '')) + ' ';
+      if (!words.every(w => forms(w).some(f => hay.indexOf(' ' + f) > -1))) return;
+      let score = pi * 1000 + food.name.length;
+      if (hay.indexOf(' ' + words[0]) === 0 || norm(food.name).indexOf(words[0]) === 0) score -= 60;
+      if (/\braw\b/.test(hay) && !/cooked|baked|grilled|boiled|fried/.test(norm(q))) score -= 5;
+      out.push({ food, score });
+    }));
+    out.sort((a, b) => a.score - b.score);
+    const seen = {}, res = [];
+    for (const x of out) { if (!seen[x.food.id]) { seen[x.food.id] = 1; res.push(x.food); } if (res.length >= (limit || 40)) break; }
+    return res;
+  }
+
+  // ---------------------------------------------------------- log
+  const live = (log, deleted) => { const dead = {}; (deleted || []).forEach(id => { dead[id] = 1; }); return (log || []).filter(e => !dead[e.id]); };
+  function dayTotals(log, key) {
+    const t = { n: 0 }; NUTS.forEach(k => { t[k] = 0; });
+    (log || []).forEach(e => { if (e.day !== key) return; t.n++; NUTS.forEach(k => { t[k] += +((e.n || {})[k]) || 0; }); });
+    NUTS.forEach(k => { t[k] = k === 'kcal' || k === 'na' ? Math.round(t[k]) : round1(t[k]); });
+    return t;
+  }
+  // Foods used most recently, newest first, de-duplicated.
+  function recents(log, limit) {
+    const seen = {}, out = [];
+    (log || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0)).forEach(e => {
+      const k = e.foodId || e.name;
+      if (!seen[k] && out.length < (limit || 12)) { seen[k] = 1; out.push(e); }
+    });
+    return out;
+  }
+
+  // ---------------------------------------------------------- energy needs
+  // Mifflin-St Jeor resting energy. sex: 'm' | 'f'.
+  function bmr(p, kg, now) {
+    if (!p || !(kg > 0) || !(p.heightCm > 0) || !(p.birthYear > 1900)) return null;
+    const age = new Date(now).getFullYear() - p.birthYear;
+    return 10 * kg + 6.25 * p.heightCm - 5 * age + (p.sex === 'f' ? -161 : 5);
+  }
+  const ACTIVITY = [
+    { v: 1.375, label: 'Light', desc: 'Desk job, 3 workouts, under ~6k steps' },
+    { v: 1.55, label: 'Moderate', desc: 'Some walking, 3 workouts, ~7–10k steps' },
+    { v: 1.725, label: 'High', desc: 'On your feet at work or 10k+ steps daily' }
+  ];
+  const r10 = v => Math.round(v / 10) * 10;
+
+  function dailyWeights(weighIns, deleted) {
+    const by = {};
+    live(weighIns, deleted).forEach(w => { if (w && w.kg > 0 && w.at) { const k = dayKey(w.at); (by[k] = by[k] || []).push(w.kg); } });
+    return Object.keys(by).sort().map(k => ({ day: k, kg: by[k].reduce((a, b) => a + b, 0) / by[k].length }));
+  }
+  function slope(pts) {   // least squares, x in days
+    const n = pts.length; if (n < 2) return null;
+    const mx = pts.reduce((t, p) => t + p.x, 0) / n, my = pts.reduce((t, p) => t + p.y, 0) / n;
+    let num = 0, den = 0; pts.forEach(p => { num += (p.x - mx) * (p.y - my); den += (p.x - mx) * (p.x - mx); });
+    return den ? num / den : null;
+  }
+  function latestWeight(weighIns, deleted, fallback) {
+    const d = dailyWeights(weighIns, deleted);
+    if (!d.length) return fallback || null;
+    const last = d.slice(-7);   // a week's mean is steadier than one morning
+    return round1(last.reduce((t, x) => t + x.kg, 0) / last.length);
+  }
+
+  // Learn maintenance from the last 28 days: intake on fully logged days, minus the energy in the
+  // weight trend. Blended with the formula until there is enough data (about 3 weeks).
+  function maintenance(st, now) {
+    const today = dayKey(now), from = addDays(today, -28);
+    const kg = latestWeight(st.weighIns, st.deleted, st.settings && st.settings.bodyweight);
+    const p = st.profile || {};
+    const b = bmr(p, kg, now);
+    const prior = b ? r10(b * (p.activity || 1.55)) : null;
+    const log = live(st.foodLog, st.deleted);
+    const skip = (st.nutrition && st.nutrition.skipDays) || {};
+    const days = [];
+    for (let k = from; k < today; k = addDays(k, 1)) {
+      const t = dayTotals(log, k);
+      if (t.n > 0 && t.kcal >= 800 && !skip[k]) days.push({ day: k, kcal: t.kcal });
+    }
+    const w = dailyWeights(st.weighIns, st.deleted).filter(x => x.day >= from && x.day < today);
+    const span = w.length >= 2 ? daysBetween(w[0].day, w[w.length - 1].day) : 0;
+    const res = { prior, kg, loggedDays: days.length, weighDays: w.length, span, est: null, rate: null, intake: null, conf: 0, tdee: prior };
+    if (days.length >= 10 && w.length >= 6 && span >= 10) {
+      const sl = slope(w.map(x => ({ x: daysBetween(from, x.day), y: x.kg })));
+      const intake = days.reduce((t, d) => t + d.kcal, 0) / days.length;
+      let est = intake - sl * KCAL_PER_KG;
+      if (prior) est = Math.max(prior * 0.6, Math.min(prior * 1.6, est));
+      res.rate = sl * 7; res.intake = Math.round(intake); res.est = r10(est);
+      res.conf = Math.min(1, days.length / 21) * Math.min(1, span / 21);
+      res.tdee = prior ? r10(prior * (1 - res.conf) + est * res.conf) : r10(est);
+    }
+    return res;
+  }
+
+  const GOALS = {
+    recomp: { label: 'Recomp at maintenance', kcalAdj: 0 },
+    gain: { label: 'Slow gain', kcalAdj: 0.1 },
+    cut: { label: 'Lose fat, keep muscle', kcalAdj: -0.15 }
+  };
+  // Daily targets. Protein 1.6 g/kg is where added protein stopped adding lean mass in the largest
+  // meta-analysis (Morton 2018); default 1.8 leaves room for logging error. Fat 20–35% of energy (NRV AMDR).
+  function targets(st, now) {
+    const nset = st.nutrition || {};
+    const m = maintenance(st, now);
+    const kg = m.kg;
+    const goal = GOALS[nset.goal] ? nset.goal : 'recomp';
+    let kcal = nset.kcalManual > 0 ? nset.kcalManual : m.tdee;
+    if (!(kcal > 0)) return { ready: false, m, goal };
+    if (!(nset.kcalManual > 0)) {
+      const adj = GOALS[goal].kcalAdj * kcal;
+      kcal = r10(kcal + Math.max(-500, adj));   // deficits beyond ~500 kcal/day blunt lean-mass gains (Murphy & Koehler 2022)
+    }
+    const pk = nset.proteinPerKg || 1.8;
+    const p = kg ? Math.round(pk * kg) : 140;
+    const f = Math.round(kcal * (nset.fatPct || 0.28) / 9);
+    const c = Math.max(0, Math.round((kcal - p * 4 - f * 9) / 4));
+    const female = (st.profile || {}).sex === 'f';
+    return { ready: true, m, goal, kcal, p, c, f, fib: female ? 25 : 30, na: 2000, sat: Math.round(kcal * 0.1 / 9), proteinMin: kg ? Math.round(1.6 * kg) : null };
+  }
+
+  // Weight-trend guardrail for the chosen goal. rate in kg/week; kg = bodyweight.
+  function guard(goal, rate, kg) {
+    if (rate == null || !(kg > 0)) return null;
+    const pct = rate / kg * 100;
+    if (goal === 'recomp' && Math.abs(pct) > 0.25) return { level: 'warn', text: 'Weight is ' + (pct > 0 ? 'rising' : 'falling') + ' ' + Math.abs(round1(rate)) + ' kg/week. For a recomp it should be roughly flat: maintenance will adjust as more days are logged.' };
+    if (goal === 'cut' && pct < -1) return { level: 'warn', text: 'Losing ' + Math.abs(round1(rate)) + ' kg/week (over 1% of bodyweight). Faster losses risk muscle: eat a little more.' };
+    if (goal === 'gain' && pct > 0.5) return { level: 'warn', text: 'Gaining ' + round1(rate) + ' kg/week. Above ~0.5%/week adds mostly fat: ease off a little.' };
+    return { level: 'ok', text: 'Weight trend fits your goal.' };
+  }
+
+  // ---------------------------------------------------------- weekly review
+  function week(st, now) {
+    const today = dayKey(now), from = addDays(today, -7);
+    const log = live(st.foodLog, st.deleted);
+    const inRange = k => k >= from && k < today;
+    const dayKeys = []; for (let k = from; k < today; k = addDays(k, 1)) dayKeys.push(k);
+    const logged = dayKeys.map(k => dayTotals(log, k)).filter(t => t.n > 0);
+    const avg = k => (logged.length ? Math.round(logged.reduce((t, d) => t + d[k], 0) / logged.length) : null);
+    const sessions = (st.sessions || []).filter(s => s.finishedAt && inRange(dayKey(s.finishedAt)));
+    // Sleep is filed under the morning you woke, so the last 7 nights end with last night (today's key).
+    const sl = live(st.sleep, st.deleted).filter(x => x.day > from && x.day <= today && x.hours > 0);
+    const daily = live(st.daily, st.deleted).filter(x => inRange(x.day));
+    const steps = daily.filter(x => x.steps > 0);
+    const hab = live(st.habitLog, st.deleted).filter(x => inRange(x.day) && x.key === 'creatine');
+    const tg = targets(st, now);
+    const m = tg.m;
+    return {
+      from, to: addDays(today, -1), sessions: sessions.length, sets: sessions.reduce((t, s) => t + (s.exercises || []).reduce((a, e) => a + (e.sets || []).length, 0), 0),
+      daysLogged: logged.length, kcal: avg('kcal'), p: avg('p'), c: avg('c'), f: avg('f'), fib: avg('fib'),
+      proteinDaysHit: tg.ready && tg.proteinMin ? logged.filter(d => d.p >= tg.proteinMin).length : null,
+      sleep: sl.length ? round1(sl.reduce((t, x) => t + x.hours, 0) / sl.length) : null, sleepNights: sl.length,
+      steps: steps.length ? Math.round(steps.reduce((t, x) => t + x.steps, 0) / steps.length) : null,
+      creatineDays: hab.length, rate: m.rate, kg: m.kg, tdee: m.tdee, conf: m.conf, targets: tg
+    };
+  }
+
+  root.Nutrition = { NUTS, KCAL_PER_KG, ACTIVITY, GOALS, dayKey, keyDate, addDays, daysBetween, scale, fromDbRow, fromOff, plausible, search,
+    dayTotals, recents, live, bmr, dailyWeights, latestWeight, maintenance, targets, guard, week, slope };
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.Nutrition;
+})(typeof window !== 'undefined' ? window : globalThis);

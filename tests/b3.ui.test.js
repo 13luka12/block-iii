@@ -1,0 +1,236 @@
+// Block III features through the real UI: Block II import (read-only), food logging, targets,
+// barcode lookup, meals, today card, plan + calendar, check-in, Claude review, Garmin ingest, form check view.
+const { t, done } = require('./h');
+const { device, boot } = require('./dom');
+const N = require('../js/nutrition.js');
+const DAY = 864e5;
+
+(async () => {
+  // ---------- a phone that already has Block II data (same site, separate app)
+  const dev = device();
+  const b2state = { schema: 3, sessions: [{ id: 'b2s1', runId: 'b2r', programId: 'block-2', dayId: 'A', dayName: 'Hinge & Horizontal', startedAt: Date.now() - 3 * DAY, finishedAt: Date.now() - 3 * DAY + 3e6,
+    exercises: [{ uid: 'u1', exId: 'trap_bar_deadlift', low: 4, high: 6, sets: [{ w: 140, r: 6, rir: 1 }, { w: 140, r: 5, rir: 1 }] }] }],
+    runs: [{ id: 'b2r', programId: 'block-2', startedAt: Date.now() - 30 * DAY }], activeRunId: 'b2r', customPrograms: [], deleted: [], active: null,
+    weighIns: [{ id: 'bw1', at: Date.now() - 2 * DAY, kg: 82.4 }], settings: {} };
+  const b2payload = JSON.stringify({ savedAt: Date.now(), instance: 'b2', data: b2state });
+  dev.ls.setItem('b2:state', b2payload);
+  await new Promise(res => { const q = dev.idb.open('block-ii', 1); q.onupgradeneeded = () => q.result.createObjectStore('kv'); q.onsuccess = () => { const tx = q.result.transaction('kv', 'readwrite'); tx.objectStore('kv').put(b2payload, 'b2:state'); tx.oncomplete = () => { q.result.close(); res(); }; }; });
+
+  let A = await boot(dev);
+  t('boots clean', A.errors.length === 0, A.errors);
+  t('welcome offers Block II import', !!A.$('[data-act="import-b2"]'));
+  t('nav has Today, Food, Progress, Train, More', A.$$('.nav-i span').map(s => s.textContent).join() === 'Today,Food,Progress,Train,More');
+  A.click('[data-act="import-b2"]'); await A.settle(120);
+  let st = A.state();
+  t('imported Block II session and weigh-in', st.sessions.some(s => s.id === 'b2s1') && st.weighIns.some(w => w.id === 'bw1'), st.sessions.length);
+  t('Block II run imported as history, not active', st.runs.find(r => r.id === 'b2r').endedAt > 0 && !st.activeRunId);
+  t('Block II localStorage untouched', dev.ls.getItem('b2:state') === b2payload);
+  const idbB2 = await new Promise(res => { const q = dev.idb.open('block-ii'); q.onsuccess = () => { const g = q.result.transaction('kv').objectStore('kv').get('b2:state'); g.onsuccess = () => { q.result.close(); res(g.result); }; }; });
+  t('Block II database untouched', idbB2 === b2payload);
+  t('Block III uses its own storage', !!dev.ls.getItem('b3:state') && JSON.parse(dev.ls.getItem('b3:state')).data.sessions.length === 1);
+  t('import card gone after import', !A.$('[data-act="import-b2"]'));
+  A.click('[data-act="nav"][data-v="more"]'); await A.settle();
+  A.click('[data-act="import-b2"]'); await A.settle(120);
+  A.click('[data-act="nav"][data-v="home"]'); await A.settle();
+  t('re-import does not duplicate', A.state().sessions.length === 1);
+
+  // a phone with no Block II: import must not create Block II's database
+  const dev2 = device();
+  const C = await boot(dev2);
+  C.click('[data-act="import-b2"]'); await C.settle(120);
+  const dbs = await dev2.idb.databases();
+  t('no Block II database created when absent', !dbs.some(d => d.name === 'block-ii'), dbs.map(d => d.name));
+  t('no-data import explains backup route', /backup file/.test(C.toast()));
+
+  // ---------- start Block III
+  A.click('[data-act="start-run"][data-id="block-3"]'); await A.settle();
+  t('Block III program started', A.state().runs.find(r => r.id === A.state().activeRunId).programId === 'block-3');
+  t('home shows Today card', !!A.$('.card.today'));
+  t('Day A preview: hack squat first', A.text().includes('Hack Squat'));
+
+  // ---------- food: targets
+  A.click('[data-act="nav"][data-v="food"]'); await A.settle();
+  t('food asks for targets first', A.text().includes('Set your targets first'));
+  A.click('[data-act="food-targets"]');
+  A.type('#tgt-birthYear', '1990'); A.type('#tgt-heightCm', '180');
+  A.click('[data-act="tgt-set"][data-k="activity"][data-v="1.55"]');
+  A.click('[data-act="tgt-save"]'); await A.settle();
+  st = A.state();
+  t('profile saved', st.profile.heightCm === 180 && st.profile.birthYear === 1990 && st.nutrition.goal === 'recomp');
+  const tg = N.targets(st, Date.now());
+  t('targets ready from weigh-in + formula', tg.ready && tg.kcal > 2000 && tg.p === Math.round(1.8 * 82.4), tg);
+  t('food page shows kcal ring and macro bars', !!A.$('.ring') && A.$$('.mrow').length === 4);
+
+  // ---------- add food by search
+  A.click('[data-act="food-add"]');
+  A.type('#food-q', 'chicken breast grilled'); await A.settle(200);
+  const hit = A.$$('[data-act="food-pick"]').find(b => b.textContent.includes('Chicken, breast, lean flesh, grilled'));
+  t('search finds AFCD chicken', !!hit);
+  A.click(hit);
+  A.type('#amt-g', '150');
+  t('live preview updates', A.$('#amt-preview').textContent.includes('215 kcal'));
+  A.click('[data-act="amt-meal"][data-m="l"]');
+  A.click('[data-act="amt-save"]'); await A.settle();
+  let today = N.dayKey(Date.now());
+  let log = A.state().foodLog.filter(e => e.day === today);
+  t('entry logged with its own nutrient copy', log.length === 1 && log[0].n.kcal === 215 && log[0].meal === 'l' && log[0].g === 150, log);
+  t('entry shown under Lunch', A.$$('.meal .eyebrow').some(e => e.textContent === 'Lunch') && A.text().includes('150 g'));
+
+  // edit the amount
+  A.click('[data-act="food-edit"]');
+  A.click('[data-act="amt-set"][data-g="200"]');
+  A.click('[data-act="amt-save"]'); await A.settle();
+  log = A.state().foodLog.filter(e => e.day === today);
+  t('edit changes grams and numbers', log[0].g === 200 && log[0].n.kcal === 286 && log[0].updatedAt > 0, log[0]);
+
+  // quick add, kcal worked out from macros
+  A.click('[data-act="food-add"]'); A.click('[data-act="food-quick"]');
+  A.type('#qa-name', 'Thai takeaway'); A.type('#qa-p', '30'); A.type('#qa-c', '80'); A.type('#qa-f', '25');
+  A.click('[data-act="qa-meal"][data-m="d"]'); A.click('[data-act="qa-save"]'); await A.settle();
+  log = A.state().foodLog.filter(e => e.day === today);
+  t('quick add computes kcal', log.some(e => e.name === 'Thai takeaway' && e.n.kcal === 30 * 4 + 80 * 4 + 25 * 9 && e.g == null));
+
+  // recents re-add
+  A.click('[data-act="food-add"]');
+  t('recent tab lists foods', A.$$('[data-act="food-pick-recent"]').length === 2);
+  A.click('[data-act="close-sheet"]');
+
+  // ---------- barcode: found online (mocked Open Food Facts)
+  const calls = [];
+  A.w.fetch = url => { calls.push(url); const ok = /9300633603092/.test(url);
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(ok ? { status: 1, product: { product_name: 'Greek Yoghurt', brands: 'Chobani', serving_quantity: 170, serving_size: '170 g', nutriments: { 'energy-kcal_100g': 96, proteins_100g: 9.6, carbohydrates_100g: 4.1, fat_100g: 4.5, fiber_100g: 0 } } } : { status: 0 }) }); };
+  A.click('[data-act="food-scan"]');
+  t('scan sheet has manual entry fallback (no camera API in test)', !!A.$('#scan-code'));
+  A.$('#scan-code').value = '9300633603092'; A.click('[data-act="scan-go"]'); await A.settle(80);
+  t('barcode lookup hits Open Food Facts product API', calls.some(u => u.includes('/api/v2/product/9300633603092')));
+  t('opens amount sheet with 1 serve default', A.ui.sheet && A.ui.sheet.type === 'food-amount' && A.$('#amt-g').value === '170');
+  A.click('[data-act="amt-save"]'); await A.settle();
+  t('scanned food saved for offline reuse', A.state().foods.some(f => f.barcode === '9300633603092' && f.brand === 'Chobani'));
+  calls.length = 0;
+  A.click('[data-act="food-scan"]'); A.$('#scan-code').value = '9300633603092'; A.click('[data-act="scan-go"]'); await A.settle(40);
+  t('second scan uses saved food, no network', calls.length === 0 && A.ui.sheet.type === 'food-amount');
+  A.click('[data-act="close-sheet"]');
+
+  // barcode: unknown -> create from label (per serve)
+  A.click('[data-act="food-scan"]'); A.$('#scan-code').value = '1234567890123'; A.click('[data-act="scan-go"]'); await A.settle(80);
+  t('unknown barcode opens new-food form', A.ui.sheet.type === 'food-new' && A.text().includes('1234567890123'));
+  A.type('#nf-name', 'Protein bar'); A.click('[data-act="nf-basis"][data-v="serve"]');
+  A.type('#nf-serveG', '60'); A.type('#nf-kcal', '220'); A.type('#nf-p', '20'); A.type('#nf-c', '20'); A.type('#nf-f', '7');
+  A.click('[data-act="nf-save"]'); await A.settle();
+  const bar = A.state().foods.find(f => f.name === 'Protein bar');
+  t('per-serve label converted to per 100 g', bar && bar.per.kcal === 367 && bar.per.p === 33.3 && bar.barcode === '1234567890123' && bar.serve.g === 60, bar && bar.per);
+  t('then asks how much (defaults to the serve)', A.ui.sheet.type === 'food-amount' && A.$('#amt-g').value === '60');
+  A.click('[data-act="amt-save"]'); await A.settle();
+  A.click('[data-act="food-add"]'); A.click('[data-act="food-new"]'); A.type('#nf-name', 'Bad'); A.type('#nf-kcal', '2000'); A.click('[data-act="nf-save"]');
+  t('impossible label values rejected', /Check per serve/.test(A.toast()));
+  A.click('[data-act="close-sheet"]');
+
+  // ---------- meals
+  A.click('[data-act="meal-save-open"]'); A.$('#meal-name').value = 'Usual day'; A.click('[data-act="meal-save"]'); await A.settle();
+  const meal = A.state().meals[0];
+  t('meal saved with all items', meal && meal.items.length === 4, meal && meal.items.length);
+  A.click('[data-act="food-day"][data-d="-1"]'); await A.settle();
+  t('previous day is empty', A.text().includes('Nothing logged on this day'));
+  A.click('[data-act="food-add"]'); A.click('[data-act="food-tab"][data-t="meals"]');
+  A.click('[data-act="meal-add"]'); await A.settle();
+  const yday = N.addDays(today, -1);
+  t('meal added to the viewed day', A.state().foodLog.filter(e => e.day === yday).length === 4);
+  A.click('[data-act="food-day"][data-d="1"]'); await A.settle();
+  t('next-day arrow disabled on today', A.$('[data-act="food-day"][data-d="1"]').disabled);
+
+  // incomplete day toggle
+  const skip = A.$('input[data-food-skip]'); skip.checked = true; skip.dispatchEvent(new A.w.Event('change', { bubbles: true })); await A.settle();
+  t('day can be excluded from maintenance learning', A.state().nutrition.skipDays[today] === 1);
+
+  // delete
+  const before = A.state().foodLog.filter(e => e.day === today).length;
+  A.click('[data-act="food-edit"]'); A.click('[data-act="food-del"]'); await A.settle();
+  t('entry deleted (tombstoned)', N.live(A.state().foodLog, A.state().deleted).filter(e => e.day === today).length === before - 1);
+
+  // ---------- today: sleep, creatine, plan
+  A.click('[data-act="nav"][data-v="home"]'); await A.settle();
+  A.click('[data-act="sleep-quick"][data-h="7"]'); await A.settle();
+  t('sleep saved from one tap', A.state().sleep.some(s => s.day === today && s.hours === 7) && A.$('.today').textContent.includes('7 h'));
+  A.click('[data-act="nav"][data-v="more"]'); await A.settle();
+  const cr = A.$('input[data-habit="creatine"]'); cr.checked = true; cr.dispatchEvent(new A.w.Event('change', { bubbles: true })); await A.settle();
+  A.click('[data-act="nav"][data-v="home"]'); await A.settle();
+  A.click('[data-act="habit"][data-k="creatine"]'); await A.settle();
+  t('creatine tick logged', A.state().habitLog.some(h => h.key === 'creatine' && h.day === today) && A.$('.tick.on'));
+  A.click('[data-act="habit"][data-k="creatine"]'); await A.settle();
+  t('creatine untick works', !N.live(A.state().habitLog, A.state().deleted).some(h => h.day === today));
+
+  A.click('[data-act="plan-open"]');
+  A.click('[data-act="plan-day"][data-d="5"]'); A.click('[data-act="plan-day"][data-d="6"]');
+  A.type('#plan-time', '06:30'); A.type('#plan-place', 'Preston gym');
+  t('implementation-intention sentence shown', /When it's Mon, Wed, Sat at/.test(A.text()) || /When it's/.test(A.text()));
+  A.click('[data-act="plan-save"]'); await A.settle();
+  const plan = A.state().plan;
+  t('plan saved', plan.days.join() === '1,3,6' && plan.time === '06:30' && plan.place === 'Preston gym', plan);
+  const links = A.$$('a[href^="https://calendar.google.com/"]');
+  t('Google Calendar links per day with weekly repeat', links.length === 3 && links.every(a => /recur=RRULE%3AFREQ%3DWEEKLY%3BBYDAY%3D(MO|WE|SA)/.test(a.href)), links.map(a => a.href.slice(0, 60)));
+  const ics = A.w.B3Today.icsText(plan, Date.now());
+  t('ICS has weekly events with 30-min alarm', (ics.match(/BEGIN:VEVENT/g) || []).length === 3 && /RRULE:FREQ=WEEKLY;BYDAY=MO/.test(ics) && /TRIGGER:-PT30M/.test(ics) && /LOCATION:Preston gym/.test(ics));
+  const nd = A.w.B3Today.nextDate(3, '06:30');
+  t('next occurrence lands on the right weekday', nd.getDay() === 3 && nd.getHours() === 6 && nd.getMinutes() === 30 && nd > new Date());
+  A.click('[data-act="close-sheet"]');
+
+  // ---------- weekly check-in + Claude review
+  A.w.__app.act('nav', { v: 'checkin' }); await A.settle();
+  t('check-in view renders', A.text().includes('Your last 7 days') && A.errors.length === 0, A.errors);
+  A.click('[data-act="ci-barrier"][data-b="time"]');
+  t('barrier gives a specific fix', A.text().includes('Quick workout'));
+  A.type('#ci-focus', 'protein at breakfast');
+  let shared = null;
+  A.w.navigator.share = o => { shared = o; return Promise.resolve(); };
+  A.click('[data-act="review-claude"]'); await A.settle();
+  t('review shares a text summary', shared && /Block III weekly review/.test(shared.text) && /Targets:/.test(shared.text) && /Sleep: 7 h/.test(shared.text) && /protein at breakfast/.test(shared.text), shared && shared.text.slice(0, 200));
+  t('review contains no name or birth year', shared && !/1990|Luka/.test(shared.text));
+  A.click('[data-act="ci-save"]'); await A.settle();
+  t('check-in saved', A.state().checkins.length === 1 && A.state().checkins[0].barrier === 'time' && A.state().checkins[0].focus === 'protein at breakfast');
+
+  // ---------- Garmin via Health Connect (ingest logic, no phone needed)
+  const H = A.w.B3Health, s2 = A.state();
+  const iso = (d, h) => new Date(N.keyDate(d).getTime() + h * 36e5).toISOString();
+  H.ingest(s2, {
+    steps: [{ startDate: iso(yday, 0), value: 8123 }, { startDate: iso(today, 0), value: 2500 }],
+    rhr: [{ startDate: iso(yday, 0), value: 52 }],
+    sleep: [{ startDate: iso(yday, -1.5), endDate: iso(yday, 7), stages: [
+      { startDate: iso(yday, -1.5), endDate: iso(yday, -1), stage: 'awake' }, { startDate: iso(yday, -1), endDate: iso(yday, 3), stage: 'light' },
+      { startDate: iso(yday, 3), endDate: iso(yday, 4), stage: 'deep' }, { startDate: iso(yday, 4), endDate: iso(yday, 6.5), stage: 'rem' }, { startDate: iso(yday, 6.5), endDate: iso(yday, 7), stage: 'awake' }] },
+      { startDate: iso(today, -1), endDate: iso(today, 6), sleepState: 'asleep' }],
+    weight: [{ startDate: iso(yday, 7), value: 82.1, platformId: 'g1' }, { startDate: iso(N.addDays(today, -2), 7), value: 82.9, platformId: 'g2' }]
+  }, Date.now());
+  const dY = s2.daily.find(d => d.day === yday);
+  t('Garmin steps and resting HR by day', dY && dY.steps === 8123 && dY.rhr === 52);
+  t('sleep stages summed, awake excluded', s2.sleep.some(x => x.day === yday && x.hours === 7.5 && x.src === 'hc'), s2.sleep);
+  t('manual sleep wins over device', s2.sleep.filter(x => x.day === today).length === 1 && s2.sleep.find(x => x.day === today).src !== 'hc');
+  t('device weigh-in added; manual same-day weigh-in wins', s2.weighIns.some(w => w.id === 'hc-w-g1') && !s2.weighIns.some(w => w.id === 'hc-w-g2'));
+  const n1 = JSON.stringify(s2.daily);
+  H.ingest(s2, { steps: [{ startDate: iso(yday, 0), value: 8123 }] }, Date.now());
+  t('re-sync is idempotent', JSON.stringify(s2.daily) === n1 && s2.weighIns.filter(w => w.id === 'hc-w-g1').length === 1);
+  A.click('[data-act="nav"][data-v="more"]'); await A.settle();
+  t('browser explains Android app needed for Garmin', A.text().includes('Get the Android app') && A.text().includes('Health Connect'));
+
+  // ---------- form check view (no camera in tests: the analysis itself is covered in pose.test.js)
+  A.click('[data-act="nav"][data-v="progress"]'); await A.settle();
+  A.click('[data-act="form-open"]'); await A.settle();
+  t('form check view renders with record + choose', A.text().includes('Film a set') && A.$$('input[data-form-file]').length === 2 && A.errors.length === 0, A.errors);
+  const sel = A.$('#form-ex');
+  t('exercise list holds only supported lifts', [...sel.options].every(o => !/Plank|Pallof/.test(o.textContent)));
+  sel.value = 'hack_squat'; sel.dispatchEvent(new A.w.Event('change', { bubbles: true })); await A.settle();
+  t('exercise choice remembered', A.ui.formEx === 'hack_squat');
+  A.click('[data-act="nav"][data-v="home"]'); await A.settle();
+  A.click('[data-act="start-session"]'); await A.settle();
+  A.click('[data-act="info"]'); await A.settle();
+  t('form tips sheet links to form check', !!A.$('.sheet [data-act="form-open"]'));
+
+  // ---------- survives a restart with everything intact
+  const snapshot = JSON.stringify(A.state());
+  A.kill(); await A.settle(60);
+  A = await boot(dev);
+  const after = A.state();
+  t('all Block III data survives restart', after.foodLog.length === JSON.parse(snapshot).foodLog.length && after.plan && after.checkins.length === 1 && after.sleep.length >= 1 && !!after.active);
+  ['home', 'food', 'progress', 'programs', 'more', 'checkin', 'form'].forEach(v => { A.ui.view = v; A.w.__app.render(); });
+  t('every view renders without errors', A.errors.length === 0, A.errors);
+  done('block-iii ui');
+})();
