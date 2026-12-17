@@ -4,7 +4,9 @@
    what your weight trend does (energy balance), so it corrects for logging habits and for formula error. */
 (function (root) {
   'use strict';
-  const NUTS = ['kcal', 'p', 'c', 'f', 'fib', 'na', 'sat', 'alc'];
+  // sug = total sugars (as on labels); fsug = free/added sugars (WHO 'free sugars': added sugar plus honey,
+  // syrups and juice; not the sugar naturally in whole fruit, vegetables or plain milk).
+  const NUTS = ['kcal', 'p', 'c', 'f', 'fib', 'na', 'sat', 'alc', 'sug', 'fsug'];
   const KCAL_PER_KG = 7700;   // energy in 1 kg of body-mass change; an approximation, mostly right for fat
   const pad = n => (n < 10 ? '0' : '') + n;
   const round1 = v => Math.round(v * 10) / 10;
@@ -22,8 +24,14 @@
     NUTS.forEach(k => { const v = (+per[k] || 0) * g / 100; o[k] = k === 'kcal' || k === 'na' ? Math.round(v) : round1(v); });
     return o;
   }
+  // Nutrients for an amount of a food, as logged. A food marked natural-sugar logs no added sugar.
+  function entryNutrients(food, g) {
+    const n = scale(food.per, g);
+    if (food.sugarNatural) n.fsug = 0;
+    return n;
+  }
   function fromDbRow(r) {
-    return { id: 'db:' + r[0], src: 'db', name: r[1], per: { kcal: r[2], p: r[3], c: r[4], f: r[5], fib: r[6], na: r[7], sat: r[8], alc: r[9] } };
+    return { id: 'db:' + r[0], src: 'db', name: r[1], per: { kcal: r[2], p: r[3], c: r[4], f: r[5], fib: r[6], na: r[7], sat: r[8], alc: r[9], sug: r[10] || 0, fsug: r[11] || 0 } };
   }
   // Open Food Facts product -> food (per 100 g). Returns null when the label has no usable energy.
   function fromOff(prod, code) {
@@ -37,10 +45,15 @@
     const name = (prod.product_name_en || prod.product_name || '').trim() || 'Unnamed product';
     const brand = (prod.brands || '').split(',')[0].trim();
     const sq = parseFloat(prod.serving_quantity);
+    // Labels give total sugars only. Count it as added sugar unless the label also gives added sugars;
+    // the food can be marked "natural sugar" (plain milk, fruit) in the app.
+    const sug = g('sugars_100g') || 0, added = g('added-sugars_100g');
     return {
       id: 'off:' + code, src: 'off', barcode: String(code), name, brand,
       per: { kcal: Math.round(kcal), p: round1(g('proteins_100g') || 0), c: round1(g('carbohydrates_100g') || 0), f: round1(g('fat_100g') || 0),
-        fib: round1(g('fiber_100g') || 0), na: Math.round(na), sat: round1(g('saturated-fat_100g') || 0), alc: round1(g('alcohol_100g') || 0) },
+        fib: round1(g('fiber_100g') || 0), na: Math.round(na), sat: round1(g('saturated-fat_100g') || 0), alc: round1(g('alcohol_100g') || 0),
+        sug: round1(sug), fsug: round1(added != null ? Math.min(added, sug || added) : sug) },
+      sugarAssumed: added == null && sug > 0,
       serve: sq > 0 && sq < 2000 ? { g: sq, label: (prod.serving_size || sq + ' g').slice(0, 30) } : null
     };
   }
@@ -69,9 +82,11 @@
     if (!words.length) return [];
     const out = [];
     pools.forEach((pool, pi) => pool.forEach(food => {
-      const hay = ' ' + norm(food.name + ' ' + (food.brand || '')) + ' ';
+      const hay = ' ' + norm(food.name + ' ' + (food.brand || '') + ' ' + (food.aka || '') + ' ' + (food.cat || '')) + ' ';
       if (!words.every(w => forms(w).some(f => hay.indexOf(' ' + f) > -1))) return;
       let score = pi * 1000 + food.name.length;
+      const inName = ' ' + norm(food.name + ' ' + (food.brand || '')) + ' ';
+      if (words.every(w => forms(w).some(f => inName.indexOf(' ' + f) > -1))) score -= 40;   // name beats alias/category matches
       if (hay.indexOf(' ' + words[0]) === 0 || norm(food.name).indexOf(words[0]) === 0) score -= 60;
       if (/\braw\b/.test(hay) && !/cooked|baked|grilled|boiled|fried/.test(norm(q))) score -= 5;
       out.push({ food, score });
@@ -185,7 +200,22 @@
     const f = Math.round(kcal * (nset.fatPct || 0.28) / 9);
     const c = Math.max(0, Math.round((kcal - p * 4 - f * 9) / 4));
     const female = (st.profile || {}).sex === 'f';
-    return { ready: true, m, goal, kcal, p, c, f, fib: female ? 25 : 30, na: 2000, sat: Math.round(kcal * 0.1 / 9), proteinMin: kg ? Math.round(1.6 * kg) : null };
+    return { ready: true, m, goal, kcal, p, c, f, fib: female ? 25 : 30, na: 2000, sat: Math.round(kcal * 0.1 / 9), proteinMin: kg ? Math.round(1.6 * kg) : null,
+      sugar: sugarLimit(nset.sugarGoal, kcal), sugarGoal: nset.sugarGoal || 'who10' };
+  }
+
+  // Added (free) sugar limit in grams. WHO: under 10% of energy (strong recommendation); under 5% gives
+  // further benefit (conditional). 4 kcal per gram of sugar.
+  function sugarLimit(goal, kcal) {
+    if (typeof goal === 'number' && goal > 0) return Math.round(goal);
+    const pct = goal === 'who5' ? 0.05 : 0.10;
+    return Math.round((kcal || 2000) * pct / 4);
+  }
+  // Added sugar per day over the last n days (oldest first), for the sugar strip and check-in.
+  function sugarDays(st, now, n) {
+    const log = live(st.foodLog, st.deleted), today = dayKey(now), out = [];
+    for (let i = n - 1; i >= 0; i--) { const k = addDays(today, -i), t = dayTotals(log, k); out.push({ day: k, logged: t.n > 0, fsug: t.fsug, sug: t.sug }); }
+    return out;
   }
 
   // Weight-trend guardrail for the chosen goal. rate in kg/week; kg = bodyweight.
@@ -220,11 +250,12 @@
       proteinDaysHit: tg.ready && tg.proteinMin ? logged.filter(d => d.p >= tg.proteinMin).length : null,
       sleep: sl.length ? round1(sl.reduce((t, x) => t + x.hours, 0) / sl.length) : null, sleepNights: sl.length,
       steps: steps.length ? Math.round(steps.reduce((t, x) => t + x.steps, 0) / steps.length) : null,
-      creatineDays: hab.length, rate: m.rate, kg: m.kg, tdee: m.tdee, conf: m.conf, targets: tg
+      creatineDays: hab.length, rate: m.rate, kg: m.kg, tdee: m.tdee, conf: m.conf, targets: tg,
+      fsug: avg('fsug'), sug: avg('sug'), sugarDaysUnder: tg.ready ? logged.filter(d => d.fsug <= tg.sugar).length : null
     };
   }
 
-  root.Nutrition = { NUTS, KCAL_PER_KG, ACTIVITY, GOALS, dayKey, keyDate, addDays, daysBetween, scale, fromDbRow, fromOff, plausible, search,
+  root.Nutrition = { NUTS, KCAL_PER_KG, ACTIVITY, GOALS, dayKey, keyDate, addDays, daysBetween, scale, entryNutrients, fromDbRow, fromOff, plausible, search, sugarLimit, sugarDays,
     dayTotals, recents, live, bmr, dailyWeights, latestWeight, maintenance, targets, guard, week, slope };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Nutrition;
 })(typeof window !== 'undefined' ? window : globalThis);

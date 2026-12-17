@@ -101,6 +101,42 @@ t('week: sessions, sets, food days', w.sessions === 1 && w.sets === 3 && w.daysL
 t('week: sleep, steps, creatine', w.sleep === 7 && w.steps === 8000 && w.creatineDays === 1);
 t('week: protein days hit', w.proteinDaysHit === 7);
 
+// ---- sugar
+const cola = N.fromDbRow(DB.rows.find(r => r[1] === 'Soft drink, cola flavour'));
+const milk = N.fromDbRow(DB.rows.find(r => r[1] === 'Milk, cow, fluid, regular fat (~3.5%)'));
+t('AFCD free sugars: cola all free, milk none', cola.per.fsug === cola.per.sug && cola.per.fsug > 10 && milk.per.sug > 4 && milk.per.fsug === 0);
+const can = N.entryNutrients(cola, 375);
+t('a can of cola is ~45 g added sugar', can.fsug >= 40 && can.fsug <= 50, can.fsug);
+const yog = N.fromOff({ product_name: 'Yoghurt', nutriments: { 'energy-kcal_100g': 90, proteins_100g: 5, carbohydrates_100g: 10, fat_100g: 3, sugars_100g: 9.5 } }, '1');
+t('label sugar counted as added unless marked natural', yog.per.sug === 9.5 && yog.per.fsug === 9.5 && yog.sugarAssumed === true);
+t('natural-sugar food logs no added sugar', N.entryNutrients(Object.assign({}, yog, { sugarNatural: true }), 200).fsug === 0 && N.entryNutrients(yog, 200).sug === 19);
+const offAdded = N.fromOff({ product_name: 'x', nutriments: { 'energy-kcal_100g': 90, proteins_100g: 5, carbohydrates_100g: 10, fat_100g: 3, sugars_100g: 9.5, 'added-sugars_100g': 4 } }, '2');
+t('label added sugars used when present', offAdded.per.fsug === 4 && !offAdded.sugarAssumed);
+t('sugar limit: WHO 10% and 5% of calories', N.sugarLimit('who10', 2400) === 60 && N.sugarLimit('who5', 2400) === 30 && N.sugarLimit(35, 2400) === 35 && N.sugarLimit(undefined, 2000) === 50);
+const sst = mkState(10, 2400, 0);
+sst.foodLog.forEach((e, i) => { e.n.fsug = i < 4 ? 80 : 20; e.n.sug = e.n.fsug + 15; });
+tg = N.targets(sst, now);
+t('targets carry the sugar limit (default 10%)', tg.sugar === Math.round(tg.kcal * 0.1 / 4) && tg.sugarGoal === 'who10');
+const wk = N.week(sst, now);
+t('week: added sugar average and days under limit', wk.fsug === Math.round((80 * 4 + 20 * 3) / 7) && wk.sugarDaysUnder === 3, [wk.fsug, wk.sugarDaysUnder]);
+const sd = N.sugarDays(sst, now, 7);
+t('sugar days: 7 days, oldest first, today last', sd.length === 7 && sd[6].day === N.dayKey(now) && !sd[6].logged && sd[0].fsug === 20, sd.map(d => d.fsug));
+
+// ---- dishes
+const DISHES = require('../js/dishes.js');
+t('lots of dishes', DISHES.length >= 90, DISHES.length);
+t('every dish has sane numbers', DISHES.every(d => d.serve.g > 50 && d.per.kcal > 20 && d.per.kcal < 600 && N.plausible(d.per) && d.per.fsug <= d.per.sug + 0.1), DISHES.filter(d => !N.plausible(d.per)).map(d => d.name));
+const find = n => DISHES.find(d => d.name === n);
+const kebab = N.scale(find('Doner kebab (lamb)').per, find('Doner kebab (lamb)').serve.g);
+t('doner kebab in a believable range', kebab.kcal > 600 && kebab.kcal < 1100 && kebab.p > 30, kebab);
+const pdt = N.scale(find('Pad thai with chicken').per, find('Pad thai with chicken').serve.g);
+t('sugary dishes carry added sugar', pdt.fsug > 8 && N.scale(find('Chocolate milkshake').per, 500).fsug > 30);
+const dpool = [[], [], DISHES, DB.rows.map(N.fromDbRow)];
+t('search: "kebab" finds the kebabs first', /kebab/i.test(N.search('kebab', dpool)[0].name));
+t('search: aliases work (spag bol, hsp, parmi)', /bolognese/i.test(N.search('spag bol', dpool)[0].name) && /snack pack/i.test(N.search('hsp', dpool)[0].name) && /parma/i.test(N.search('parmi', dpool)[0].name));
+t('search: "chicken stir fry" finds the dish', N.search('chicken stir fry', dpool)[0].name === 'Chicken stir fry with rice');
+t('search: "burrito" finds beef and chicken', N.search('burrito', dpool).filter(d => d.src === 'dish').length >= 3);
+
 // ---- merging edited records across two open copies
 const a = { sessions: [], runs: [], deleted: [], foodLog: [{ id: 'x', g: 100, updatedAt: 1 }, { id: 'y', g: 50, updatedAt: 1 }], nutrition: { goal: 'recomp', updatedAt: 5 } };
 const b = { sessions: [], runs: [], deleted: ['y'], foodLog: [{ id: 'x', g: 150, updatedAt: 2 }, { id: 'z', g: 10, updatedAt: 3 }], nutrition: { goal: 'cut', updatedAt: 4 } };

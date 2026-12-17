@@ -387,3 +387,29 @@ table.reps tr.short td { color: var(--bad); }
 .steps.small { font-size: 14px; }
 @media (max-width: 360px) { .ring { width: 104px; height: 104px; } .ring span { font-size: 22px; } .mrow { grid-template-columns: 54px 1fr auto; } }
 .li.fe > span:last-child { flex: 0 0 auto; white-space: nowrap; }
+
+/* Added sugar: a ceiling, drawn differently from the macro targets */
+.sugar { --sug: #C8C1DA; margin-top: 14px; padding: 12px 12px 10px; border-radius: 12px; background: var(--s2); }
+.sugar.near { --sug: var(--warn); } .sugar.over { --sug: var(--bad); }
+.sugar-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13.5px; }
+.sugar-head > span:first-child { color: var(--muted); font-weight: 700; }
+.sugar-head b { font-size: 17px; color: var(--text); }
+.sugar.over .sugar-head b { color: var(--bad); }
+.sugar-bar { position: relative; height: 10px; margin: 8px 0 14px; border-radius: 5px; background: var(--s3); }
+.sugar-bar b { display: block; height: 100%; border-radius: 5px; background: var(--sug); transition: width .3s; }
+.sugar-bar i { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text); }
+.sugar-week { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; height: 40px; align-items: end; }
+.sugar-week span { height: 100%; display: flex; align-items: flex-end; }
+.sugar-week span b { display: block; width: 100%; border-radius: 3px 3px 1px 1px; background: #8C86A0; }
+.sugar-week span.over b { background: var(--bad); }
+.sugar-week span.none b { background: transparent; border: 1px dashed var(--line); }
+.sugar-week span.cur b { box-shadow: 0 0 0 2px var(--s2), 0 0 0 3px var(--text); }
+.sugar-week i { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--text); opacity: .55; pointer-events: none; }
+.sugar-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.mbar.sug b { background: #C8C1DA; } .mbar.sug.over b { background: var(--bad); }
+.dish-parts { margin: 12px 0 4px; }
+.dish-parts summary { cursor: pointer; color: var(--accent); font-weight: 700; font-size: 14px; min-height: 40px; display: flex; align-items: center; }
+.dish-parts ul { list-style: none; margin: 4px 0 8px; padding: 0; }
+.dish-parts li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.dish-parts li span:first-child { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .sugar-bar b, .mbar b { transition: none; } }

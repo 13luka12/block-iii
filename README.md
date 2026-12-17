@@ -12,6 +12,8 @@ Your data stays on your phone (IndexedDB plus a localStorage mirror and rolling 
 | Training engine (from Block II) | Double progression, RIR logging, rest timer, deloads, quick home workouts, bands | Proximity to failure and hypertrophy (Robinson et al., 2024); volume dose-response (Pelland et al., 2024) |
 | Block III program | 3 days/week, ~45 min, stable variations taken close to failure, long-muscle-length bias | As above; overhead triceps (Maeo et al., 2023); exercise rotation (Kassiano et al., 2022) |
 | Food | Calories, protein, carbs, fat, fibre; Australian food database offline; barcode scan and online search (Open Food Facts); own foods, meals, quick add | Protein ≥1.6 g/kg (Morton et al., 2018) |
+| Dishes | 99 common takeaway and home dishes (stir fries, curries, burritos, kebabs, HSP, parma, pho, pizza…) as typical single serves, built from AFCD ingredients by `tools/build_dishes.py`; ½ to 2 serves in one tap | Portions are estimates: takeaway serves vary by about a third |
+| Added sugar | Tracks added (free) sugar and total sugar; daily limit of 10% or 5% of calories, or your own; limit bar and 7-day strip | WHO guideline on free sugars (2015) |
 | Adaptive maintenance | Learns your maintenance from intake on fully logged days + weight trend; blends with Mifflin-St Jeor until 3 weeks of data | Energy balance; deficits >500 kcal/day blunt lean-mass gain (Murphy & Koehler, 2022) |
 | Today | Planned training day, sleep in one tap, creatine tick (optional), steps from Garmin (Android app) | Self-monitoring and goals (mHealth meta-regressions) |
 | Plan + calendar | Days, time, place; Google Calendar repeating events or .ics file | Implementation intentions |
@@ -23,7 +25,7 @@ Deliberately left out: AI photo calorie counting (inaccurate), readiness/HRV sco
 
 ## Files
 - `js/engine.js` training engine and state merge · `js/store.js` storage (`b3:state`, IndexedDB `block-iii`; read-only Block II import)
-- `js/nutrition.js` food maths, search, maintenance learning · `js/foods-db.js` AFCD subset
+- `js/nutrition.js` food maths, search, maintenance learning, sugar limit · `js/foods-db.js` AFCD subset (`tools/afcd.py`) · `js/dishes.js` dishes (`tools/build_dishes.py`)
 - `js/pose.js` form-check analysis · `js/ui*.js` screens · `js/health.js` Health Connect (Android app)
 - `vendor/mediapipe/` MediaPipe Tasks Vision 1.4.0 + pose model (Apache-2.0), loaded only when you open form check
 - `android-app/` Capacitor wrapper (Health Connect, native sharing). GitHub Actions builds the APK into Releases on every change; it loads this site, so web updates arrive without reinstalling

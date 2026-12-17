@@ -98,7 +98,7 @@ const DAY = 864e5;
   // ---------- barcode: found online (mocked Open Food Facts)
   const calls = [];
   A.w.fetch = url => { calls.push(url); const ok = /9300633603092/.test(url);
-    return Promise.resolve({ ok: true, json: () => Promise.resolve(ok ? { status: 1, product: { product_name: 'Greek Yoghurt', brands: 'Chobani', serving_quantity: 170, serving_size: '170 g', nutriments: { 'energy-kcal_100g': 96, proteins_100g: 9.6, carbohydrates_100g: 4.1, fat_100g: 4.5, fiber_100g: 0 } } } : { status: 0 }) }); };
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(ok ? { status: 1, product: { product_name: 'Greek Yoghurt', brands: 'Chobani', serving_quantity: 170, serving_size: '170 g', nutriments: { 'energy-kcal_100g': 96, proteins_100g: 9.6, carbohydrates_100g: 4.1, fat_100g: 4.5, fiber_100g: 0, sugars_100g: 4 } } } : { status: 0 }) }); };
   A.click('[data-act="food-scan"]');
   t('scan sheet has manual entry fallback (no camera API in test)', !!A.$('#scan-code'));
   A.$('#scan-code').value = '9300633603092'; A.click('[data-act="scan-go"]'); await A.settle(80);
@@ -147,6 +147,52 @@ const DAY = 864e5;
   A.click('[data-act="food-edit"]'); A.click('[data-act="food-del"]'); await A.settle();
   t('entry deleted (tombstoned)', N.live(A.state().foodLog, A.state().deleted).filter(e => e.day === today).length === before - 1);
 
+  // ---------- dishes and added sugar
+  A.click('[data-act="food-add"]');
+  A.click('[data-act="food-tab"][data-t="dishes"]');
+  t('dishes tab lists dishes by category', A.$$('[data-act="food-pick"][data-id^="dish:"]').length >= 90 && A.text().includes('Kebab') && A.text().includes('kcal/serve'));
+  A.type('#food-q', 'doner kebab'); await A.settle(200);
+  const kb = A.$$('[data-act="food-pick"]')[0];
+  t('search finds doner kebab first', kb && /Doner kebab/.test(kb.textContent));
+  A.click(kb);
+  t('dish amount sheet: serve chips and what it assumes', A.$$('[data-act="amt-set"]').map(x => x.textContent.split(' (')[0]).join() === '½ serve,1 serve,1½ serves,2 serves' && !!A.$('.dish-parts') && A.$('#amt-g').value === '370');
+  t('preview shows added and total sugar', /g added sugar · \d+ g total sugar/.test(A.$('#amt-preview').textContent));
+  A.click('[data-act="amt-set"][data-g="185"]'); A.click('[data-act="amt-meal"][data-m="d"]'); A.click('[data-act="amt-save"]'); await A.settle();
+  const kbe = A.state().foodLog.find(e => e.foodId === 'dish:doner-kebab-lamb');
+  t('half a kebab logged with sugar fields', kbe && kbe.g === 185 && kbe.n.fsug != null && kbe.n.sug >= kbe.n.fsug && Math.abs(kbe.n.kcal - 372) <= 3, kbe && kbe.n);
+  t('sugar block on Food page', !!A.$('.sugar') && /of \d+ g limit/.test(A.$('.sugar-head').textContent) && A.$$('.sugar-week span').length === 7);
+  t('Today tile shows added sugar against the limit', (A.click('[data-act="nav"][data-v="home"]'), await A.settle(), A.$('.today').textContent.includes('added sugar limit')));
+  A.click('[data-act="nav"][data-v="food"]'); await A.settle();
+  // quick add a sugary drink and go over
+  A.click('[data-act="food-add"]'); A.click('[data-act="food-quick"]');
+  A.type('#qa-name', 'Soft drink, 600 mL'); A.type('#qa-c', '64'); A.type('#qa-fsug', '64'); A.click('[data-act="qa-save"]'); await A.settle();
+  const tg2 = N.targets(A.state(), Date.now());
+  const dayAdded = N.dayTotals(N.live(A.state().foodLog, A.state().deleted), today).fsug;
+  t('quick add carries added sugar', A.state().foodLog.some(e => e.name === 'Soft drink, 600 mL' && e.n.fsug === 64 && e.n.kcal === 256));
+  t('going over the limit turns the block red', dayAdded > tg2.sugar ? A.$('.sugar').classList.contains('over') : true, [dayAdded, tg2.sugar]);
+  A.click('[data-act="food-add"]'); A.click('[data-act="food-quick"]'); A.type('#qa-kcal', '50'); A.type('#qa-fsug', '40'); A.click('[data-act="qa-save"]');
+  t('impossible sugar rejected', /more than the calories/.test(A.toast()));
+  A.click('[data-act="close-sheet"]');
+  // packaged food: mark its sugar as natural
+  A.click('[data-act="food-scan"]'); A.$('#scan-code').value = '9300633603092'; A.click('[data-act="scan-go"]'); await A.settle(40);
+  const nat = A.$('input[data-sugar-natural]');
+  t('packaged food offers a natural-sugar switch', !!nat);
+  nat.checked = true; nat.dispatchEvent(new A.w.Event('change', { bubbles: true })); await A.settle();
+  t('natural sugar flag saved and preview shows 0 g added', A.state().foods.find(f => f.barcode === '9300633603092').sugarNatural === true && /^.*0 g added sugar/.test(A.$('#amt-preview').textContent));
+  A.click('[data-act="close-sheet"]');
+  // sugar goal
+  A.click('[data-act="food-targets"]');
+  A.click('[data-act="tgt-set"][data-k="sugarMode"][data-v="who5"]');
+  A.click('[data-act="tgt-save"]'); await A.settle();
+  t('sugar goal: WHO 5%', A.state().nutrition.sugarGoal === 'who5' && N.targets(A.state(), Date.now()).sugar === Math.round(N.targets(A.state(), Date.now()).kcal * 0.05 / 4));
+  A.click('[data-act="food-targets"]');
+  A.click('[data-act="tgt-set"][data-k="sugarMode"][data-v="own"]');
+  A.type('#tgt-sugarG', '35'); A.click('[data-act="tgt-save"]'); await A.settle();
+  t('sugar goal: my own 35 g', A.state().nutrition.sugarGoal === 35 && N.targets(A.state(), Date.now()).sugar === 35 && /of 35 g limit/.test(A.$('.sugar-head').textContent));
+  A.click('[data-act="food-targets"]'); A.click('[data-act="tgt-set"][data-k="sugarMode"][data-v="own"]'); A.type('#tgt-sugarG', '2'); A.click('[data-act="tgt-save"]');
+  t('silly sugar goal rejected', /between 5 and 300/.test(A.toast()));
+  A.click('[data-act="close-sheet"]');
+
   // ---------- today: sleep, creatine, plan
   A.click('[data-act="nav"][data-v="home"]'); await A.settle();
   A.click('[data-act="sleep-quick"][data-h="7"]'); await A.settle();
@@ -184,6 +230,8 @@ const DAY = 864e5;
   A.w.navigator.share = o => { shared = o; return Promise.resolve(); };
   A.click('[data-act="review-claude"]'); await A.settle();
   t('review shares a text summary', shared && /Block III weekly review/.test(shared.text) && /Targets:/.test(shared.text) && /Sleep: 7 h/.test(shared.text) && /protein at breakfast/.test(shared.text), shared && shared.text.slice(0, 200));
+  t('review includes added sugar vs limit', shared && /Added \(free\) sugar: \d+ g\/day average against my limit of 35 g/.test(shared.text));
+  t('check-in shows added sugar line', A.text().includes('Added sugar (limit 35 g)'));
   t('review contains no name or birth year', shared && !/1990|Luka/.test(shared.text));
   A.click('[data-act="ci-save"]'); await A.settle();
   t('check-in saved', A.state().checkins.length === 1 && A.state().checkins[0].barrier === 'time' && A.state().checkins[0].focus === 'protein at breakfast');

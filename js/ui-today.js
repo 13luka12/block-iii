@@ -23,7 +23,7 @@
     motivation: 'Motivation: link training to a fixed cue (after work, before dinner) and set the session in your calendar. A set when and where beats waiting to feel like it.',
     sick: 'Sick or sore: train around a niggle with pain-free exercises, and skip the session when you have a fever. Come back at the same loads with one fewer set.',
     travel: 'Away: the Home or Bodyweight quick templates need only a bar or floor.',
-    food: 'Food: hit protein first. The rest of the targets can be loose for a week without costing muscle.'
+    food: 'Food: hit protein first. The rest of the targets can be loose for a week without costing muscle. For sugar, drinks are the easiest win: one can of soft drink has around 40 g.'
   };
 
   // ---------------------------------------------------------- home card
@@ -50,7 +50,8 @@
     const tg = N.targets(st, Date.now()), t = N.dayTotals(live('foodLog'), k);
     if (tg.ready) {
       h += '<button class="tile-btn" data-act="nav" data-v="food"><span class="tl"><b class="num">' + t.kcal + '</b> / ' + tg.kcal + ' kcal</span>' + bar(t.kcal, tg.kcal) +
-        '<span class="tl"><b class="num">' + Math.round(t.p) + '</b> / ' + tg.p + ' g protein</span>' + bar(t.p, tg.p, 'p') + '</button>';
+        '<span class="tl"><b class="num">' + Math.round(t.p) + '</b> / ' + tg.p + ' g protein</span>' + bar(t.p, tg.p, 'p') +
+        '<span class="tl"><b class="num">' + Math.round(t.fsug || 0) + '</b> / ' + tg.sugar + ' g added sugar limit</span>' + bar(t.fsug || 0, tg.sugar, 'sug' + ((t.fsug || 0) > tg.sugar ? ' over' : '')) + '</button>';
     } else {
       h += '<button class="tile-btn" data-act="nav" data-v="food"><span class="tl">Set your food targets</span><span class="muted small">Takes 30 seconds</span></button>';
     }
@@ -156,7 +157,8 @@
       b.stat(w.steps == null ? '—' : (w.steps / 1000).toFixed(1) + 'k', 'Steps') + '</div>';
     if (tg.ready && w.daysLogged) {
       h += '<div class="li"><span>Average intake</span><b class="num">' + w.kcal + ' / ' + tg.kcal + ' kcal</b></div>' +
-        '<div class="li"><span>Protein (target ≥ ' + tg.proteinMin + ' g)</span><b class="num">' + w.p + ' g · hit ' + w.proteinDaysHit + '/' + w.daysLogged + ' days</b></div>';
+        '<div class="li"><span>Protein (target ≥ ' + tg.proteinMin + ' g)</span><b class="num">' + w.p + ' g · hit ' + w.proteinDaysHit + '/' + w.daysLogged + ' days</b></div>' +
+        '<div class="li"><span>Added sugar (limit ' + tg.sugar + ' g)</span><b class="num">' + w.fsug + ' g · under ' + w.sugarDaysUnder + '/' + w.daysLogged + ' days</b></div>';
     }
     if (w.rate != null) h += '<div class="li"><span>Weight trend</span><b class="num">' + (w.rate > 0 ? '+' : '') + b.num(Math.round(w.rate * 100) / 100) + ' kg/week</b></div>';
     if (g) h += '<div class="insight ' + (g.level === 'ok' ? 'good' : 'warn') + '"><p>' + b.esc(g.text) + '</p></div>';
@@ -197,6 +199,7 @@
     if (tg.ready) {
       L.push('Nutrition goal: ' + N.GOALS[tg.goal].label + '. Targets: ' + tg.kcal + ' kcal, protein ' + tg.p + ' g, carbs ' + tg.c + ' g, fat ' + tg.f + ' g, fibre ' + tg.fib + ' g.');
       L.push('Logged ' + w.daysLogged + '/7 days. Averages on logged days: ' + (w.daysLogged ? w.kcal + ' kcal, protein ' + w.p + ' g, carbs ' + w.c + ' g, fat ' + w.f + ' g, fibre ' + w.fib + ' g' : 'n/a') + '.');
+      if (w.daysLogged) L.push('Added (free) sugar: ' + w.fsug + ' g/day average against my limit of ' + tg.sugar + ' g; under the limit on ' + w.sugarDaysUnder + ' of ' + w.daysLogged + ' days. Total sugar ' + w.sug + ' g/day. I want to bring added sugar down.');
       L.push('Estimated maintenance: ' + tg.m.tdee + ' kcal (formula ' + (tg.m.prior || 'n/a') + ', learned from data: ' + (tg.m.est || 'not enough data yet') + ', confidence ' + Math.round((tg.m.conf || 0) * 100) + '%).');
     }
     if (w.kg) L.push('Bodyweight (7-day mean): ' + w.kg + ' kg; trend ' + (w.rate == null ? 'not enough weigh-ins' : (w.rate > 0 ? '+' : '') + Math.round(w.rate * 100) / 100 + ' kg/week') + '.');
