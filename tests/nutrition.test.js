@@ -52,8 +52,10 @@ function mkState(days, intake, ratePerWeek, extra) {
     st.foodLog.push({ id: 'f' + i, day: k, at: N.keyDate(k).getTime() + 12 * 36e5, n: { kcal: intake, p: 160, c: 250, f: 80, fib: 30, na: 0, sat: 0, alc: 0 } });
     st.weighIns.push({ id: 'w' + i, at: N.keyDate(k).getTime() + 7 * 36e5, kg: 80 - ratePerWeek / 7 * i });
   }
-  return st;
+  return submitAll(st);
 }
+// Put every logged day on record (only submitted days count).
+function submitAll(st) { Array.from(new Set(st.foodLog.map(e => e.day))).forEach(k => N.submitDay(st, k, now)); return st; }
 let m = N.maintenance(mkState(0, 0, 0, { weighIns: [{ id: 'w', at: now - DAY, kg: 80 }] }), now);
 const prior = Math.round(N.bmr(prof, 80, now) * 1.55 / 10) * 10;
 t('no logs: maintenance = formula', m.tdee === prior && m.est === null && m.conf === 0, m);
@@ -68,6 +70,7 @@ m = N.maintenance(mkState(9, 2500, 0), now);
 t('needs 10 logged days', m.est === null);
 const skipped = mkState(28, 2500, 0);
 skipped.foodLog.slice(0, 20).forEach(e => { e.n.kcal = 900; });
+submitAll(skipped);
 const skipDays = {}; skipped.foodLog.slice(0, 20).forEach(e => { skipDays[e.day] = 1; });
 skipped.nutrition.skipDays = skipDays;
 m = N.maintenance(skipped, now);
@@ -115,6 +118,7 @@ t('label added sugars used when present', offAdded.per.fsug === 4 && !offAdded.s
 t('sugar limit: WHO 10% and 5% of calories', N.sugarLimit('who10', 2400) === 60 && N.sugarLimit('who5', 2400) === 30 && N.sugarLimit(35, 2400) === 35 && N.sugarLimit(undefined, 2000) === 50);
 const sst = mkState(10, 2400, 0);
 sst.foodLog.forEach((e, i) => { e.n.fsug = i < 4 ? 80 : 20; e.n.sug = e.n.fsug + 15; });
+submitAll(sst);
 tg = N.targets(sst, now);
 t('targets carry the sugar limit (default 10%)', tg.sugar === Math.round(tg.kcal * 0.1 / 4) && tg.sugarGoal === 'who10');
 const wk = N.week(sst, now);
@@ -136,6 +140,29 @@ t('search: "kebab" finds the kebabs first', /kebab/i.test(N.search('kebab', dpoo
 t('search: aliases work (spag bol, hsp, parmi)', /bolognese/i.test(N.search('spag bol', dpool)[0].name) && /snack pack/i.test(N.search('hsp', dpool)[0].name) && /parma/i.test(N.search('parmi', dpool)[0].name));
 t('search: "chicken stir fry" finds the dish', N.search('chicken stir fry', dpool)[0].name === 'Chicken stir fry with rice');
 t('search: "burrito" finds beef and chicken', N.search('burrito', dpool).filter(d => d.src === 'dish').length >= 3);
+
+// ---- submitting days
+const E1 = (id, k, kcal, x) => Object.assign({ id, day: k, at: 1, n: { kcal, p: 100, c: 200, f: 60, fib: 20, na: 0, sat: 0, alc: 0, sug: 30, fsug: 20 } }, x || {});
+const T0 = N.dayKey(now), Y1 = N.addDays(T0, -1), Y2 = N.addDays(T0, -2);
+const sub = { profile: prof, nutrition: { goal: 'recomp' }, foodLog: [E1('a', Y1, 2000), E1('b', Y2, 2200)], foodDays: [], deleted: [], weighIns: [{ id: 'w', at: now - DAY, kg: 80 }], settings: {} };
+t('draft days are not recorded anywhere', N.dayStatus(sub, Y1).state === 'draft' && N.week(sub, now).daysLogged === 0 && N.week(sub, now).kcal === null && N.maintenance(sub, now).loggedDays === 0 && N.sugarDays(sub, now, 7).every(d => !d.logged));
+t('drafts are listed as pending', N.pendingDays(sub, now, 7).map(d => d.day).join() === Y1 + ',' + Y2 && N.week(sub, now).pending === 2);
+N.submitDay(sub, Y1, now);
+t('submitting records the day', N.dayStatus(sub, Y1).state === 'submitted' && N.week(sub, now).daysLogged === 1 && N.week(sub, now).kcal === 2000 && N.maintenance(sub, now).loggedDays === 1);
+sub.foodLog.push(E1('c', Y1, 500));
+t('editing a submitted day leaves the record alone', N.dayStatus(sub, Y1).state === 'changed' && N.week(sub, now).kcal === 2000 && N.sugarDays(sub, now, 2)[0].fsug === 20 && N.pendingDays(sub, now, 7).length === 2);
+N.submitDay(sub, Y1, now + 1);
+t('submitting again updates the record', N.week(sub, now).kcal === 2500 && sub.foodDays.length === 1);
+sub.deleted.push('a', 'c');
+t('emptied day: record kept until submitted', N.dayStatus(sub, Y1).state === 'changed' && N.week(sub, now).daysLogged === 1);
+N.submitDay(sub, Y1, now + 2);
+t('submitting an empty day takes it off the record', N.dayStatus(sub, Y1).state === 'empty' && N.week(sub, now).daysLogged === 0);
+sub.foodLog.push(E1('d', Y1, 1900)); N.submitDay(sub, Y1, now + 3); N.withdrawDay(sub, Y1, now + 4);
+t('undo submit returns to draft, and it can be resubmitted', N.dayStatus(sub, Y1).state === 'draft' && (N.submitDay(sub, Y1, now + 5), N.dayStatus(sub, Y1).state === 'submitted'));
+const old = N.migrateDays({ foodLog: [E1('a', Y1, 2000), E1('t', T0, 700), E1('x', Y2, 900)], deleted: ['x'] }, now);
+t('update keeps earlier days on record, today is a draft', N.dayStatus(old, Y1).state === 'submitted' && N.dayStatus(old, T0).state === 'draft' && old.foodDays.length === 1 && old.foodDaysFrom === T0);
+const realSub = { sessions: [], runs: [], deleted: [], foodLog: [], foodDays: [{ id: 'fd-' + Y1, day: Y1, t: { kcal: 1 }, updatedAt: 50 }] };
+t('merge: an automatic record never replaces a real submission', E.mergeState(realSub, Object.assign({ sessions: [], runs: [] }, old)).foodDays[0].t.kcal === 1);
 
 // ---- merging edited records across two open copies
 const a = { sessions: [], runs: [], deleted: [], foodLog: [{ id: 'x', g: 100, updatedAt: 1 }, { id: 'y', g: 50, updatedAt: 1 }], nutrition: { goal: 'recomp', updatedAt: 5 } };

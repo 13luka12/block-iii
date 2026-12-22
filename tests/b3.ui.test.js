@@ -193,6 +193,45 @@ const DAY = 864e5;
   t('silly sugar goal rejected', /between 5 and 300/.test(A.toast()));
   A.click('[data-act="close-sheet"]');
 
+  // ---------- submitting days, editing earlier days
+  t('unsubmitted food is a draft', A.$('.submit.draft') && A.text().includes('Not submitted yet') && N.week(A.state(), Date.now()).daysLogged === 0);
+  t('7-day strip marks draft days', A.$$('.days7 button').length === 7 && A.$$('.days7 .draft').length === 2);
+  const totalToday = N.dayStatus(A.state(), today).t.kcal;
+  A.click('[data-act="food-submit"]'); await A.settle();
+  t('submit today', A.$('.submit.submitted') && A.state().foodDays.find(d => d.day === today).t.kcal === totalToday && A.$('.days7 .cur.submitted'));
+  A.click('[data-act="nav"][data-v="home"]'); await A.settle();
+  t('Today lists the earlier unsubmitted day', A.$$('.today [data-act="food-goto"]').map(x => x.dataset.day).join() === yday);
+  A.click('.today [data-act="food-goto"]'); await A.settle();
+  t('Review opens that day', A.ui.view === 'food' && A.ui.foodDay === yday && A.$('.days7 .cur').dataset.day === yday);
+  A.click('[data-act="food-submit"]'); await A.settle();
+  const rec0 = A.state().foodDays.find(d => d.day === yday).t.kcal;
+  t('earlier day submitted and counted', N.week(A.state(), Date.now()).daysLogged === 1 && N.week(A.state(), Date.now()).kcal === rec0);
+  // edit an entry on the earlier day
+  A.click(A.$$('[data-act="food-edit"]').find(x => /150 g|200 g/.test(x.textContent)));
+  A.click('[data-act="amt-set"][data-g="50"]'); A.click('[data-act="amt-save"]'); await A.settle();
+  t('editing an earlier day: shown as changed, record untouched', A.$('.submit.changed') && A.$('.days7 .cur.changed') && N.week(A.state(), Date.now()).kcal === rec0);
+  A.click('[data-act="food-submit"]'); await A.settle();
+  t('submitting changes updates the record', N.week(A.state(), Date.now()).kcal < rec0 && !!A.$('.submit.submitted'));
+  // add to the earlier day, move it to another day, delete with undo
+  A.click('[data-act="food-add"]'); A.click('[data-act="food-quick"]'); A.type('#qa-name', 'Late snack'); A.type('#qa-kcal', '300'); A.click('[data-act="qa-save"]'); await A.settle();
+  let ls = A.state().foodLog.find(e => e.name === 'Late snack');
+  t('new food goes to the day on screen, filed on that day', ls.day === yday && N.dayKey(ls.at) === yday);
+  A.click(A.$$('[data-act="food-edit"]').find(x => x.textContent.includes('Late snack')));
+  const d2 = N.addDays(today, -3), qd = A.$('#qa-day'); qd.value = d2; qd.dispatchEvent(new A.w.Event('change', { bubbles: true }));
+  A.click('[data-act="qa-save"]'); await A.settle();
+  t('entry moved to another day', ls.day === d2 || A.state().foodLog.find(e => e.name === 'Late snack').day === d2);
+  const fd = A.$('#food-date'); fd.value = d2; fd.dispatchEvent(new A.w.Event('change', { bubbles: true })); await A.settle();
+  t('date picker jumps to a day', A.ui.foodDay === d2 && A.text().includes('Late snack'));
+  A.click('[data-act="food-edit"]'); A.click('[data-act="food-del"]'); await A.settle();
+  A.click(A.$('#toast [data-toast]')); await A.settle();
+  t('deleted entry can be undone', N.live(A.state().foodLog, A.state().deleted).filter(e => e.name === 'Late snack').length === 1 && A.text().includes('Late snack'));
+  A.click('[data-act="food-edit"]'); A.click('[data-act="food-del"]'); await A.settle();
+  A.click('[data-act="food-goto"][data-day="' + today + '"]'); await A.settle();
+  t('today is stored as "no day chosen" so it rolls over at midnight', A.ui.foodDay === null);
+  A.click('[data-act="food-withdraw"]'); await A.settle();
+  t('undo submit', !!A.$('.submit.draft') && !N.records(A.state())[today]);
+  A.click('[data-act="food-submit"]'); await A.settle();
+
   // ---------- today: sleep, creatine, plan
   A.click('[data-act="nav"][data-v="home"]'); await A.settle();
   A.click('[data-act="sleep-quick"][data-h="7"]'); await A.settle();
@@ -230,6 +269,7 @@ const DAY = 864e5;
   A.w.navigator.share = o => { shared = o; return Promise.resolve(); };
   A.click('[data-act="review-claude"]'); await A.settle();
   t('review shares a text summary', shared && /Block III weekly review/.test(shared.text) && /Targets:/.test(shared.text) && /Sleep: 7 h/.test(shared.text) && /protein at breakfast/.test(shared.text), shared && shared.text.slice(0, 200));
+  t('review counts submitted days only', shared && /Submitted a food log on 1\/7 days/.test(shared.text));
   t('review includes added sugar vs limit', shared && /Added \(free\) sugar: \d+ g\/day average against my limit of 35 g/.test(shared.text));
   t('check-in shows added sugar line', A.text().includes('Added sugar (limit 35 g)'));
   t('review contains no name or birth year', shared && !/1990|Luka/.test(shared.text));
@@ -299,5 +339,43 @@ const DAY = 864e5;
   A.click('[data-act="share-backup"]'); await A.settle(120);
   t('backup goes through native file + share', writes.length === 1 && /block-iii-backup-.*\.json/.test(writes[0].path) && shares.length === 1 && shares[0].files[0].startsWith('file:///cache/'), [writes.length, shares.length]);
   t('backup marked done', A.state().lastBackupAt > 0);
+
+  // ---------- evening reminder (Android notifications)
+  t('web version offers a daily calendar reminder', /recur=RRULE%3AFREQ%3DDAILY/.test(A.w.B3Remind.calUrl('20:30')));
+  let pending = {}, grant = 'prompt', tapped = null;
+  A.w.Capacitor.Plugins.LocalNotifications = {
+    checkPermissions: () => Promise.resolve({ display: grant }), requestPermissions: () => { grant = grant === 'prompt' ? 'granted' : grant; return Promise.resolve({ display: grant }); },
+    createChannel: () => Promise.resolve(), cancel: o => { o.notifications.forEach(n => { delete pending[n.id]; }); return Promise.resolve(); },
+    schedule: o => { o.notifications.forEach(n => { pending[n.id] = n; }); return Promise.resolve({}); }, addListener: (n, fn) => { tapped = fn; }
+  };
+  A.w.B3Remind.start(); await A.settle();
+  t('no reminder until it is turned on', Object.keys(pending).length === 0);
+  A.click('[data-act="nav"][data-v="home"]'); await A.settle();
+  A.click('[data-act="rem-on"]'); await A.settle(80);
+  const days = Object.values(pending).map(n => n.extra.day);
+  t('turning on schedules each evening, skipping submitted today', days.length === 29 && days.indexOf(today) === -1 && Object.values(pending).every(n => n.isExactNotification === false && n.schedule.at.getHours() === 20 && n.schedule.at.getMinutes() === 30), days.length);
+  t('prompt card gone once answered', !A.$('[data-act="rem-on"]'));
+  A.click('[data-act="nav"][data-v="more"]'); await A.settle();
+  const rt = A.$('#rem-time'); rt.value = '21:15'; rt.dispatchEvent(new A.w.Event('change', { bubbles: true })); await A.settle(80);
+  t('time change reschedules', Object.values(pending).every(n => n.schedule.at.getHours() === 21 && n.schedule.at.getMinutes() === 15) && A.state().settings.foodReminder.time === '21:15');
+  tapped({ notification: { extra: { day: yday } } }); await A.settle();
+  t('tapping the notification opens that day', A.ui.view === 'food' && A.ui.foodDay === yday);
+  const early = N.keyDate(today).getTime() + 8 * 36e5, draftSt = { settings: { foodReminder: { on: true, time: '20:30' } }, foodLog: [], foodDays: [], deleted: [] };
+  t('unsubmitted today still gets a reminder', A.w.B3Remind.plan(draftSt, early).length === 30 && A.w.B3Remind.plan(draftSt, early)[0].extra.day === today);
+  grant = 'denied'; await A.w.B3Remind.sync(); A.click('[data-act="nav"][data-v="more"]'); await A.settle();
+  t('blocked permission explained', A.text().includes('Android is blocking these') && Object.keys(pending).length === 0);
+  grant = 'granted'; A.$('#rem-on').checked = false; A.$('#rem-on').dispatchEvent(new A.w.Event('change', { bubbles: true })); await A.settle(80);
+  t('turning off cancels everything', Object.keys(pending).length === 0 && A.state().settings.foodReminder.on === false);
+  t('no errors', A.errors.length === 0, A.errors);
+
+  // ---------- updating from 1.1.0: earlier days stay on record
+  const dev3 = device(), v11 = JSON.parse(JSON.stringify(A.state())); delete v11.foodDays; delete v11.foodDaysFrom; v11.active = null;
+  dev3.ls.setItem('b3:state', JSON.stringify({ savedAt: Date.now(), instance: 'old', data: v11 }));
+  let U = await boot(dev3);
+  t('update: past days recorded, today a draft', N.dayStatus(U.state(), yday).state === 'submitted' && N.dayStatus(U.state(), today).state === 'draft' && U.state().foodLog.length === v11.foodLog.length);
+  U.click('[data-act="nav"][data-v="food"]'); await U.settle();
+  U.click('[data-act="food-goto"][data-day="' + yday + '"]'); await U.settle(); U.click('[data-act="food-withdraw"]'); await U.settle(60); U.kill(); await U.settle(60);
+  U = await boot(dev3);
+  t('the update step runs once only', N.dayStatus(U.state(), yday).state === 'draft' && U.errors.length === 0, U.errors);
   done('block-iii ui');
 })();

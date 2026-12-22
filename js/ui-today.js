@@ -52,6 +52,7 @@
       h += '<button class="tile-btn" data-act="nav" data-v="food"><span class="tl"><b class="num">' + t.kcal + '</b> / ' + tg.kcal + ' kcal</span>' + bar(t.kcal, tg.kcal) +
         '<span class="tl"><b class="num">' + Math.round(t.p) + '</b> / ' + tg.p + ' g protein</span>' + bar(t.p, tg.p, 'p') +
         '<span class="tl"><b class="num">' + Math.round(t.fsug || 0) + '</b> / ' + tg.sugar + ' g added sugar limit</span>' + bar(t.fsug || 0, tg.sugar, 'sug' + ((t.fsug || 0) > tg.sugar ? ' over' : '')) + '</button>';
+      h += submitRows(k);
     } else {
       h += '<button class="tile-btn" data-act="nav" data-v="food"><span class="tl">Set your food targets</span><span class="muted small">Takes 30 seconds</span></button>';
     }
@@ -69,6 +70,14 @@
     // weekly check-in
     if (checkinDue()) h += '<button class="btn" data-act="nav" data-v="checkin">Weekly check-in · 2 minutes</button>';
     return h + '</section>';
+  }
+  // Food waiting to be submitted: earlier days any time, today from the reminder time on.
+  function submitRows(k) {
+    const st = S(), b = B(), rm = st.settings.foodReminder || {}, [hh, mm] = (rm.time || '20:30').split(':').map(Number), now = new Date();
+    const rows = N.pendingDays(st, Date.now(), 7).slice(0, 3).map(d => [d.day, b.fmtDate(N.keyDate(d.day)), d.state]);
+    const s = N.dayStatus(st, k).state;
+    if ((s === 'draft' || s === 'changed') && now.getHours() * 60 + now.getMinutes() >= hh * 60 + mm) rows.unshift([k, 'today', s]);
+    return rows.map(r => '<div class="li"><span>Food for ' + r[1] + '<br><small class="muted">' + (r[2] === 'changed' ? 'Changes not submitted' : 'Not submitted') + '</small></span><button class="btn-sm" data-act="food-goto" data-day="' + r[0] + '">Review</button></div>').join('');
   }
   function checkinDue() {
     const p = plan();
@@ -153,8 +162,9 @@
     let h = '<button class="back" data-act="nav" data-v="home">' + b.ICON.left + ' Today</button>' +
       '<section class="card"><div class="eyebrow">Weekly check-in · ' + b.fmtShort(N.keyDate(w.from)) + '–' + b.fmtShort(N.keyDate(w.to)) + '</div><h2>Your last 7 days</h2>' +
       '<div class="stats4">' + b.stat(w.sessions + '/' + planned, 'Sessions', w.sessions >= planned ? 'go' : w.sessions < planned - 1 ? 'warn' : '') +
-      b.stat(w.daysLogged + '/7', 'Food days') + b.stat(w.sleep == null ? '—' : w.sleep + 'h', 'Sleep', w.sleep != null && w.sleep < 7 ? 'warn' : '') +
+      b.stat(w.daysLogged + '/7', 'Food days', w.pending ? 'warn' : '') + b.stat(w.sleep == null ? '—' : w.sleep + 'h', 'Sleep', w.sleep != null && w.sleep < 7 ? 'warn' : '') +
       b.stat(w.steps == null ? '—' : (w.steps / 1000).toFixed(1) + 'k', 'Steps') + '</div>';
+    if (w.pending) h += '<div class="insight warn"><p>' + (w.pending === 1 ? '1 day of food isn\'t' : w.pending + ' days of food aren\'t') + ' submitted, so it\'s missing from these numbers.</p><button class="btn-sm" data-act="food-goto" data-day="' + N.pendingDays(st, Date.now(), 7)[0].day + '">Review</button></div>';
     if (tg.ready && w.daysLogged) {
       h += '<div class="li"><span>Average intake</span><b class="num">' + w.kcal + ' / ' + tg.kcal + ' kcal</b></div>' +
         '<div class="li"><span>Protein (target ≥ ' + tg.proteinMin + ' g)</span><b class="num">' + w.p + ' g · hit ' + w.proteinDaysHit + '/' + w.daysLogged + ' days</b></div>' +
@@ -198,7 +208,7 @@
     if (recent.length) L.push('Last sessions (kg x reps @RIR):\n' + recent.join('\n'));
     if (tg.ready) {
       L.push('Nutrition goal: ' + N.GOALS[tg.goal].label + '. Targets: ' + tg.kcal + ' kcal, protein ' + tg.p + ' g, carbs ' + tg.c + ' g, fat ' + tg.f + ' g, fibre ' + tg.fib + ' g.');
-      L.push('Logged ' + w.daysLogged + '/7 days. Averages on logged days: ' + (w.daysLogged ? w.kcal + ' kcal, protein ' + w.p + ' g, carbs ' + w.c + ' g, fat ' + w.f + ' g, fibre ' + w.fib + ' g' : 'n/a') + '.');
+      L.push('Submitted a food log on ' + w.daysLogged + '/7 days. Averages on those days: ' + (w.daysLogged ? w.kcal + ' kcal, protein ' + w.p + ' g, carbs ' + w.c + ' g, fat ' + w.f + ' g, fibre ' + w.fib + ' g' : 'n/a') + '.');
       if (w.daysLogged) L.push('Added (free) sugar: ' + w.fsug + ' g/day average against my limit of ' + tg.sugar + ' g; under the limit on ' + w.sugarDaysUnder + ' of ' + w.daysLogged + ' days. Total sugar ' + w.sug + ' g/day. I want to bring added sugar down.');
       L.push('Estimated maintenance: ' + tg.m.tdee + ' kcal (formula ' + (tg.m.prior || 'n/a') + ', learned from data: ' + (tg.m.est || 'not enough data yet') + ', confidence ' + Math.round((tg.m.conf || 0) * 100) + '%).');
     }

@@ -618,7 +618,7 @@
   }
 
   // Merge two states without losing anything: union by id, base wins ties.
-  const LIST_KEYS = ['foods', 'foodLog', 'meals', 'sleep', 'habitLog', 'formChecks', 'daily', 'checkins'];
+  const LIST_KEYS = ['foods', 'foodLog', 'foodDays', 'meals', 'sleep', 'habitLog', 'formChecks', 'daily', 'checkins'];
   const OBJ_KEYS = ['nutrition', 'plan', 'profile', 'habits', 'healthSync'];
   function mergeState(base, inc) {
     const union = (a, b) => {

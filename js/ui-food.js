@@ -1,7 +1,8 @@
 /* Food: daily log with calories, protein, carbs, fat and fibre against targets.
    Sources: Australian Food Composition Database (offline, bundled), Open Food Facts (barcode and online
    search, needs signal), your own foods, saved meals and quick-add. Each log entry keeps its own copy of
-   the numbers, so editing or deleting a food never changes past days. */
+   the numbers, so editing or deleting a food never changes past days.
+   A day is a draft (saved on the phone, safe) until it is submitted; only submitted days go on record. */
 (function () {
   'use strict';
   const X = window.B3EXT, N = window.Nutrition, DB = window.FOOD_DB || { rows: [] }, DISHES = window.DISHES || [];
@@ -17,7 +18,19 @@
   let dbFoods = null;
   const dbList = () => dbFoods || (dbFoods = DB.rows.map(N.fromDbRow));
   const fmtG = g => (g == null ? '' : (Math.round(g * 10) / 10) + ' g');
-  const day = () => ui().foodDay || N.dayKey(Date.now());
+  const today = () => N.dayKey(Date.now());
+  const day = () => ui().foodDay || today();
+  // Today is stored as "no day chosen", so an app left open overnight rolls over to the new day.
+  const goDay = k => { ui().foodDay = !k || k >= today() ? null : k; };
+  const dayName = k => (k === today() ? 'today' : B().fmtDate(N.keyDate(k)));
+  // Entries for an earlier day are filed at midday of that day.
+  const atFor = k => (k === today() ? Date.now() : N.keyDate(k).getTime() + 12 * 36e5);
+  // Adding to an earlier day: the clock says nothing about the meal, so offer the first one still empty.
+  const mealFor = k => {
+    if (k === today()) return mealNow();
+    const have = live('foodLog').filter(e => e.day === k).map(e => e.meal);
+    return (MEALS.find(m => have.indexOf(m[0]) === -1) || MEALS[3])[0];
+  };
 
   function findFood(id) {
     if (!id) return null;
@@ -36,12 +49,11 @@
     const b = B(), st = S(), k = day(), now = Date.now(), isToday = k === N.dayKey(now);
     const log = live('foodLog').filter(e => e.day === k).sort((a, c) => (a.at || 0) - (c.at || 0));
     const t = N.dayTotals(log, k), tg = N.targets(st, now);
-    let h = '<section class="card"><div class="dayhead"><button class="icon-btn" data-act="food-day" data-d="-1" aria-label="Previous day">' + b.ICON.left + '</button>' +
-      '<div><b>' + (isToday ? 'Today' : b.fmtDate(N.keyDate(k))) + '</b></div>' +
-      '<button class="icon-btn" data-act="food-day" data-d="1" aria-label="Next day"' + (isToday ? ' disabled' : '') + '>' + b.ICON.right + '</button></div>';
+    const ds = N.dayStatus(st, k);
+    let h = '<section class="card">' + dayHead(k, isToday) + weekStrip(k);
     if (!tg.ready) {
       h += '<p class="muted">Set your targets first: it needs your height, birth year and a weigh-in to estimate maintenance.</p><button class="btn big" data-act="food-targets">Set targets</button></section>';
-      return h + entriesHtml(log, k);
+      return h + entriesHtml(log, k) + submitCard(ds, k);
     }
     const left = tg.kcal - t.kcal;
     h += '<div class="kcal-big"><div><b class="num">' + t.kcal + '</b><small>eaten</small></div><div class="ring" style="--p:' + Math.min(100, Math.round(t.kcal / tg.kcal * 100)) + '"><span class="num">' + Math.abs(left) + '</span><small>' + (left >= 0 ? 'kcal left' : 'kcal over') + '</small></div><div><b class="num">' + tg.kcal + '</b><small>target</small></div></div>' +
@@ -49,18 +61,53 @@
       '<div class="row-between foot"><button class="link" data-act="food-targets">' + b.esc(N.GOALS[tg.goal].label) + ' · maintenance ' + tg.m.tdee + '</button>' +
       (t.p < tg.proteinMin && isToday && new Date().getHours() >= 17 ? '<span class="chip warn">' + Math.round(tg.proteinMin - t.p) + ' g protein to go</span>' : '') + '</div></section>';
     h += '<div class="btn-row sticky-add"><button class="btn" data-act="food-add">' + b.ICON.plus + ' Add food</button><button class="btn ghost" data-act="food-scan">Scan barcode</button></div>';
-    h += entriesHtml(log, k);
-    const skip = (st.nutrition && st.nutrition.skipDays) || {};
-    if (log.length) {
-      h += '<section class="card"><label class="chk"><input type="checkbox" data-food-skip="' + k + '"' + (skip[k] ? ' checked' : '') + '> I didn\'t log everything this day</label>' +
-        '<p class="muted small">Incomplete days are left out when the app learns your maintenance, so they can\'t skew it.</p>' +
-        '<button class="btn ghost" data-act="meal-save-open">Save this day\'s food as a meal</button></section>';
-    } else {
+    h += entriesHtml(log, k) + submitCard(ds, k);
+    if (log.length) h += '<button class="btn ghost" data-act="meal-save-open">Save this day\'s food as a meal</button>';
+    else {
       const y = N.addDays(k, -1), ylog = live('foodLog').filter(e => e.day === y);
-      if (ylog.length) h += '<button class="btn ghost" data-act="food-copy" data-from="' + y + '">Copy yesterday (' + ylog.length + ' items)</button>';
+      if (ylog.length) h += '<button class="btn ghost" data-act="food-copy" data-from="' + y + '">Copy ' + (isToday ? 'yesterday' : 'the day before') + ' (' + ylog.length + ' items)</button>';
     }
     h += maintenanceCard(tg);
     return h;
+  }
+  // Date (tap it for the phone's date picker) with day arrows.
+  function dayHead(k, isToday) {
+    const b = B();
+    return '<div class="dayhead"><button class="icon-btn" data-act="food-day" data-d="-1" aria-label="Previous day">' + b.ICON.left + '</button>' +
+      '<label class="daypick"><b>' + (isToday ? 'Today' : b.fmtDate(N.keyDate(k))) + '</b><input id="food-date" type="date" max="' + today() + '" value="' + k + '" aria-label="Choose a day"></label>' +
+      '<button class="icon-btn" data-act="food-day" data-d="1" aria-label="Next day"' + (isToday ? ' disabled' : '') + '>' + b.ICON.right + '</button></div>';
+  }
+  // Seven tappable days, each marked submitted (tick), not submitted (ring) or empty.
+  const ST_LABEL = { empty: 'nothing logged', draft: 'not submitted', submitted: 'submitted', changed: 'changes not submitted' };
+  function weekStrip(k) {
+    const st = S(), t = today();
+    const end = N.daysBetween(k, t) < 7 ? t : N.addDays(k, 3);
+    let h = '<div class="days7">';
+    for (let i = 6; i >= 0; i--) {
+      const d = N.addDays(end, -i), s = N.dayStatus(st, d).state, dt = N.keyDate(d);
+      h += '<button class="' + s + (d === k ? ' cur' : '') + '" data-act="food-goto" data-day="' + d + '"' + (d === k ? ' aria-current="date"' : '') + ' aria-label="' + B().fmtDate(dt) + ', ' + ST_LABEL[s] + '">' +
+        '<small>' + dt.toLocaleDateString('en-AU', { weekday: 'short' }) + '</small><b class="num">' + dt.getDate() + '</b><i>' + (s === 'submitted' ? '✓' : '') + '</i></button>';
+    }
+    return h + '</div>';
+  }
+  function submitCard(ds, k) {
+    if (ds.state === 'empty') return '';
+    const st = S(), t = ds.t, isToday = k === today(), skip = (st.nutrition && st.nutrition.skipDays) || {};
+    const items = t.n + (t.n === 1 ? ' item' : ' items');
+    let h = '<section class="card submit ' + ds.state + '">';
+    if (ds.state === 'submitted') {
+      h += '<div class="row-between"><b class="ok">✓ Submitted</b><button class="link" data-act="food-withdraw">Undo submit</button></div>' +
+        '<p class="muted small">' + items + ' and ' + t.kcal + ' kcal are on record. You can still edit this day, then submit the changes.</p>';
+    } else if (ds.state === 'changed') {
+      h += '<b>' + (t.n ? 'Changes not submitted' : 'No food left on this day') + '</b><p class="muted small">On record: ' + ds.rec.t.kcal + ' kcal, ' + Math.round(ds.rec.t.p) + ' g protein.' +
+        (t.n ? ' Now: ' + t.kcal + ' kcal, ' + Math.round(t.p) + ' g protein.' : '') + ' The record stays as it was until you submit.</p>';
+    } else {
+      h += '<b>Not submitted yet</b><p class="muted small">' + items + ', ' + t.kcal + ' kcal. Saved on this phone, but left out of your averages and targets until you submit.</p>';
+    }
+    if (t.n) h += '<label class="chk"><input type="checkbox" data-food-skip="' + k + '"' + (skip[k] ? ' checked' : '') + '> I didn\'t log everything this day</label>' +
+      '<p class="muted small">Tick this and the day is left out when the app learns your maintenance.</p>';
+    if (ds.state !== 'submitted') h += '<button class="btn big" data-act="food-submit">' + (!t.n ? 'Take this day off the record' : ds.state === 'changed' ? 'Submit changes' : 'Submit ' + (isToday ? 'today' : dayName(k))) + '</button>';
+    return h + '</section>';
   }
   // Added sugar is a ceiling, not a target, so it is drawn differently from the macros: the bar fills
   // toward a marked limit and turns red past it, and a 7-day strip shows how often you stayed under.
@@ -74,9 +121,9 @@
     return '<div class="sugar ' + state + '">' +
       '<div class="sugar-head"><span>Added sugar</span><span class="num"><b>' + Math.round(v) + '</b> of ' + lim + ' g limit</span></div>' +
       '<div class="sugar-bar" role="img" aria-label="' + Math.round(v) + ' of ' + lim + ' grams of added sugar"><b style="width:' + Math.min(100, v / scale * 100) + '%"></b><i style="left:' + (lim / scale * 100) + '%"></i></div>' +
-      '<div class="sugar-week" aria-hidden="true">' + days.map(d => '<span class="' + (!d.logged ? 'none' : d.fsug > lim ? 'over' : '') + (d.day === k ? ' cur' : '') + '"><b style="height:' + (d.logged ? Math.max(4, Math.min(100, d.fsug / top * 100)) : 4) + '%"></b></span>').join('') +
+      '<div class="sugar-week" aria-hidden="true">' + days.map(d => '<span class="' + (d.draft ? 'draft' : !d.logged ? 'none' : d.fsug > lim ? 'over' : '') + (d.day === k ? ' cur' : '') + '"><b style="height:' + (d.logged || d.draft ? Math.max(4, Math.min(100, d.fsug / top * 100)) : 4) + '%"></b></span>').join('') +
       '<i style="bottom:' + (lim / top * 100) + '%"></i></div>' +
-      '<div class="sugar-foot muted small"><span>' + (logged.length ? 'Under the limit ' + under + ' of ' + logged.length + ' logged days' : 'Your last 7 days will show here') + '</span>' +
+      '<div class="sugar-foot muted small"><span>' + (logged.length ? 'Under the limit ' + under + ' of ' + logged.length + ' submitted days' : 'Submitted days are counted here') + '</span>' +
       '<span>Total sugar ' + Math.round(t.sug || 0) + ' g</span></div></div>';
   }
   function entriesHtml(log, k) {
@@ -94,7 +141,7 @@
   function maintenanceCard(tg) {
     const m = tg.m, b = B();
     const need = [];
-    if (m.loggedDays < 10) need.push((10 - m.loggedDays) + ' more fully logged days');
+    if (m.loggedDays < 10) need.push((10 - m.loggedDays) + ' more submitted days');
     if (m.weighDays < 6) need.push((6 - m.weighDays) + ' more weigh-ins');
     else if (m.span < 10) need.push('weigh-ins spread over 10+ days');
     const g = N.guard(tg.goal, m.rate, m.kg);
@@ -102,7 +149,7 @@
       '<div class="li"><span>Maintenance</span><b class="num">' + m.tdee + ' kcal</b></div>' +
       '<div class="li"><span>Learned from your logging</span><b class="num">' + (m.est ? m.est + ' kcal · ' + Math.round(m.conf * 100) + '% weight' : 'Not yet') + '</b></div>' +
       (need.length ? '<p class="muted small">Needs ' + need.join(' and ') + ' in the last 4 weeks. Until then it uses the Mifflin-St Jeor formula, which is typically within about 10% for most people.</p>'
-        : '<p class="muted small">Your average intake on fully logged days, corrected for what your weight trend did (about 7,700 kcal per kg). Logging habits are built in: if you under-log consistently, the target adjusts to match.</p>') +
+        : '<p class="muted small">Your average intake on submitted days, corrected for what your weight trend did (about 7,700 kcal per kg). Logging habits are built in: if you under-log consistently, the target adjusts to match.</p>') +
       (g ? '<div class="insight ' + (g.level === 'ok' ? 'good' : 'warn') + '"><p>' + b.esc(g.text) + '</p></div>' : '') + '</section>';
   }
 
@@ -193,7 +240,7 @@
     const f = s.food;
     const editing = s.entryId ? live('foodLog').find(e => e.id === s.entryId) : null;
     if (!f && editing && editing.g == null) return quickSheet(s);
-    const d = ui().amt || (ui().amt = { g: editing ? editing.g : f.serve ? f.serve.g : 100, meal: editing ? editing.meal : mealNow() });
+    const d = ui().amt || (ui().amt = { g: editing ? editing.g : f.serve ? f.serve.g : 100, meal: editing ? editing.meal : mealFor(day()), day: editing ? editing.day : null });
     const n = N.entryNutrients(f, +d.g || 0);
     const sv = f.serve && f.serve.g;
     const quick = f.src === 'dish'
@@ -206,6 +253,7 @@
       '<div class="chips">' + quick.map(q => '<button class="chipb" data-act="amt-set" data-g="' + q[0] + '">' + (q[1] ? q[1] + ' (' + q[0] + ' g)' : q[0] + ' g') + '</button>').join('') + '</div>' +
       '<div id="amt-preview" class="macro-prev">' + previewHtml(n) + '</div>' +
       '<div class="chips">' + MEALS.map(m => '<button class="chipb ' + (d.meal === m[0] ? 'on' : '') + '" data-act="amt-meal" data-m="' + m[0] + '">' + m[1] + '</button>').join('') + '</div>' +
+      (editing ? moveField('amt', d.day) : '') +
       (f.src === 'dish' ? dishDetails(f) : '') +
       ((f.src === 'off' || f.src === 'mine') && f.per.sug > 0 ? '<label class="chk small"><input type="checkbox" data-sugar-natural="' + b.esc(f.id) + '"' + (f.sugarNatural ? ' checked' : '') + '> The sugar in this is natural (plain milk, fruit, vegetables), not added</label>' : '') +
       '<button class="btn big" data-act="amt-save">' + (editing ? 'Save' : 'Add') + '</button>' +
@@ -223,14 +271,17 @@
       '<p class="muted small">Change the amount to match your serve. If you make this often, log the ingredients once and save them as a meal.</p></details>';
   }
 
+  const moveField = (id, k) => '<label class="field"><span class="small muted">Day</span><input id="' + id + '-day" type="date" max="' + today() + '" value="' + B().esc(k || today()) + '"></label>';
+  const validDay = k => /^\d{4}-\d\d-\d\d$/.test(k || '') && k <= today();
   function quickSheet(s) {
     const b = B(), editing = s && s.entryId ? live('foodLog').find(e => e.id === s.entryId) : null;
-    const d = ui().qa || (ui().qa = editing ? { name: editing.name, kcal: editing.n.kcal, p: editing.n.p, c: editing.n.c, f: editing.n.f, fsug: editing.n.fsug || '', meal: editing.meal } : { name: '', kcal: '', p: '', c: '', f: '', fsug: '', meal: mealNow() });
+    const d = ui().qa || (ui().qa = editing ? { name: editing.name, kcal: editing.n.kcal, p: editing.n.p, c: editing.n.c, f: editing.n.f, fsug: editing.n.fsug || '', meal: editing.meal, day: editing.day } : { name: '', kcal: '', p: '', c: '', f: '', fsug: '', meal: mealFor(day()) });
     const fld = (id, label, v) => '<label class="field"><span class="small muted">' + label + '</span><input id="qa-' + id + '" type="text" inputmode="decimal" autocomplete="off" value="' + b.esc(v) + '"></label>';
     return '<div class="eyebrow">Quick add</div><h2>' + (editing ? 'Edit entry' : 'Just the numbers') + '</h2>' +
       '<label class="field"><span class="small muted">Name (optional)</span><input id="qa-name" type="text" maxlength="40" value="' + b.esc(d.name) + '" placeholder="e.g. Restaurant dinner"></label>' +
       '<div class="gform">' + fld('kcal', 'Calories', d.kcal) + fld('p', 'Protein g', d.p) + fld('c', 'Carbs g', d.c) + fld('f', 'Fat g', d.f) + fld('fsug', 'Added sugar g', d.fsug) + '</div>' +
       '<div class="chips">' + MEALS.map(m => '<button class="chipb ' + (d.meal === m[0] ? 'on' : '') + '" data-act="qa-meal" data-m="' + m[0] + '">' + m[1] + '</button>').join('') + '</div>' +
+      (editing ? moveField('qa', d.day) : '') +
       '<button class="btn big" data-act="qa-save"' + (editing ? ' data-id="' + b.esc(editing.id) + '"' : '') + '>' + (editing ? 'Save' : 'Add') + '</button>' +
       (editing ? '<button class="btn ghost danger" data-act="food-del" data-id="' + b.esc(editing.id) + '">Delete entry</button>' : '') +
       '<p class="muted small">Leave calories empty to work them out from protein, carbs and fat.</p>';
@@ -314,9 +365,8 @@
   // ---------------------------------------------------------- saving
   function openAmount(f, entryId) { ui().amt = null; B().sheet('food-amount', { food: f, entryId: entryId || null }); }
   function addEntry(f, g, meal) {
-    const now = Date.now();
-    const k = day(), at = k === N.dayKey(now) ? now : N.keyDate(k).getTime() + 12 * 36e5;
-    const e = touch({ id: 'fl-' + B().uid(), at, day: k, meal, foodId: f.id, name: f.name, brand: f.brand || '', g: Math.round(g * 10) / 10, n: N.entryNutrients(f, g) });
+    const k = day();
+    const e = touch({ id: 'fl-' + B().uid(), at: atFor(k), day: k, meal, foodId: f.id, name: f.name, brand: f.brand || '', g: Math.round(g * 10) / 10, n: N.entryNutrients(f, g) });
     S().foodLog.push(e);
     return e;
   }
@@ -328,7 +378,7 @@
     const d = ui().tgt || (ui().tgt = { sex: p.sex || 'm', birthYear: p.birthYear || '', heightCm: p.heightCm || '', activity: p.activity || 1.55, goal: ns.goal || 'recomp', proteinPerKg: ns.proteinPerKg || 1.8, kcalManual: ns.kcalManual || '',
       sugarMode: typeof sg0 === 'number' ? 'own' : sg0, sugarG: typeof sg0 === 'number' ? sg0 : '' });
     const kg = N.latestWeight(st.weighIns, st.deleted, st.settings && st.settings.bodyweight);
-    const tmp = { profile: { sex: d.sex, birthYear: +d.birthYear, heightCm: +d.heightCm, activity: +d.activity }, nutrition: { goal: d.goal, proteinPerKg: +d.proteinPerKg, kcalManual: +d.kcalManual || null, skipDays: ns.skipDays }, weighIns: st.weighIns, foodLog: st.foodLog, deleted: st.deleted, settings: st.settings };
+    const tmp = { profile: { sex: d.sex, birthYear: +d.birthYear, heightCm: +d.heightCm, activity: +d.activity }, nutrition: { goal: d.goal, proteinPerKg: +d.proteinPerKg, kcalManual: +d.kcalManual || null, skipDays: ns.skipDays }, weighIns: st.weighIns, foodLog: st.foodLog, foodDays: st.foodDays, deleted: st.deleted, settings: st.settings };
     const tg = N.targets(tmp, Date.now());
     return '<div class="eyebrow">Food targets</div><h2>About you</h2>' +
       '<div class="chips">' + [['m', 'Male'], ['f', 'Female']].map(x => '<button class="chipb ' + (d.sex === x[0] ? 'on' : '') + '" data-act="tgt-set" data-k="sex" data-v="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' +
@@ -368,7 +418,10 @@
         if (f && f.per.sug != null) { const n = N.entryNutrients(f, e.g); e.n.sug = n.sug; e.n.fsug = n.fsug; touch(e); changed++; }
       }
     });
-    if (changed) B().save();
+    if (!changed) return;
+    // Days put on record automatically by the update should carry the filled-in sugar too.
+    const st = S(); (st.foodDays || []).filter(r => r.auto && !r.open).forEach(r => N.submitDay(st, r.day, r.at, true));
+    B().save();
   }
 
   // ---------------------------------------------------------- wiring
@@ -384,7 +437,14 @@
   X.afterRender.push(scanAttach);
 
   Object.assign(X.actions, {
-    'food-day': ds => { const k = N.addDays(day(), +ds.d), t = N.dayKey(Date.now()); ui().foodDay = k > t ? t : k; B().render(); },
+    'food-day': ds => { goDay(N.addDays(day(), +ds.d)); B().render(); },
+    'food-goto': ds => { goDay(ds.day); if (ui().view === 'food') B().render(); else B().setView('food'); },
+    'food-submit': () => {
+      const k = day(), st = S(), r = N.submitDay(st, k, Date.now());
+      B().save(); B().render(); submitted();
+      B().toast(r.open ? 'Taken off the record' : 'Food submitted for ' + dayName(k));
+    },
+    'food-withdraw': () => { N.withdrawDay(S(), day(), Date.now()); B().save(); B().render(); submitted(); B().toast('No longer on record. Your entries are still here'); },
     'food-add': () => { ui().foodQ = ''; ui().foodOnline = null; B().sheet('food-add'); },
     'food-tab': ds => { ui().foodTab = ds.t; refreshResults(); },
     'food-online': searchOnline,
@@ -397,16 +457,16 @@
     'food-pick-recent': ds => {
       const e = live('foodLog').find(x => x.id === ds.id); if (!e) return;
       const f = findFood(e.foodId);
-      if (f) { ui().amt = { g: e.g, meal: mealNow() }; return B().sheet('food-amount', { food: f }); }
+      if (f) { ui().amt = { g: e.g, meal: mealFor(day()) }; return B().sheet('food-amount', { food: f }); }
       // quick-add entry: repeat it as is
-      S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: Date.now(), day: day(), meal: mealNow(), foodId: null, name: e.name, g: null, n: B().clone(e.n) }));
+      S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: atFor(day()), day: day(), meal: mealFor(day()), foodId: null, name: e.name, g: null, n: B().clone(e.n) }));
       B().save(); B().closeSheet(); B().toast('Added ' + e.name);
     },
     'food-edit': ds => {
       const e = live('foodLog').find(x => x.id === ds.id); if (!e) return;
       if (e.g == null) { ui().qa = null; return B().sheet('food-quick', { entryId: e.id }); }
       const f = findFood(e.foodId) || { id: e.foodId, name: e.name, brand: e.brand, src: 'log', per: N.scale(e.n, e.g > 0 ? 100 * 100 / e.g : 0) };
-      ui().amt = { g: e.g, meal: e.meal };
+      ui().amt = { g: e.g, meal: e.meal, day: e.day };
       B().sheet('food-amount', { food: f, entryId: e.id });
     },
     'amt-step': ds => { const d = ui().amt; d.g = Math.max(0, (numIn(d.g) || 0) + +ds.d); updAmt(); },
@@ -417,7 +477,7 @@
       if (!(g > 0 && g <= 5000)) return B().toast('Enter an amount in grams');
       if (s.entryId) {
         const e = live('foodLog').find(x => x.id === s.entryId);
-        if (e) { e.g = Math.round(g * 10) / 10; e.meal = d.meal; e.n = N.entryNutrients(s.food, g); touch(e); }
+        if (e) { e.g = Math.round(g * 10) / 10; e.meal = d.meal; e.n = N.entryNutrients(s.food, g); moveTo(e, d.day); touch(e); }
       } else addEntry(s.food, g, d.meal);
       B().save(); ui().amt = null; B().closeSheet();
       if (!s.entryId) B().toast('Added ' + s.food.name);
@@ -426,7 +486,15 @@
       const f = live('foods').find(x => x.id === ds.id), g = numIn(ui().amt.g);
       if (f && g > 0) { f.serve = { g, label: g + ' g' }; touch(f); B().save(); B().toast('Serve set to ' + g + ' g'); B().render(); }
     },
-    'food-del': ds => { S().deleted.push(ds.id); B().save(); B().closeSheet(); B().toast('Entry deleted'); },
+    'food-del': ds => {
+      const e = live('foodLog').find(x => x.id === ds.id); ui().foodUndo = e ? B().clone(e) : null;
+      S().deleted.push(ds.id); B().save(); B().closeSheet(); B().toast('Entry deleted', 'Undo', 'food-undel');
+    },
+    // Deleted ids stay deleted when copies merge, so undo puts the entry back under a new id.
+    'food-undel': () => {
+      const e = ui().foodUndo; if (!e) return;
+      ui().foodUndo = null; e.id = 'fl-' + B().uid(); S().foodLog.push(touch(e)); B().save(); B().render();
+    },
     'food-quick': () => { ui().qa = null; B().sheet('food-quick'); },
     'qa-meal': ds => { ui().qa.meal = ds.m; B().render(); },
     'qa-save': ds => {
@@ -436,8 +504,8 @@
       const fs = Math.max(0, numIn(d.fsug) || 0);
       if (fs * 4 > kcal + 5) return B().toast('Added sugar is more than the calories allow. Check the numbers');
       const n = { kcal: Math.round(kcal), p, c, f, fib: 0, na: 0, sat: 0, alc: 0, sug: fs, fsug: fs };
-      if (ds.id) { const e = live('foodLog').find(x => x.id === ds.id); if (e) { e.n = n; e.name = d.name.trim() || 'Quick add'; e.meal = d.meal; touch(e); } }
-      else S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: Date.now(), day: day(), meal: d.meal, foodId: null, name: d.name.trim() || 'Quick add', g: null, n }));
+      if (ds.id) { const e = live('foodLog').find(x => x.id === ds.id); if (e) { e.n = n; e.name = d.name.trim() || 'Quick add'; e.meal = d.meal; moveTo(e, d.day); touch(e); } }
+      else S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: atFor(day()), day: day(), meal: d.meal, foodId: null, name: d.name.trim() || 'Quick add', g: null, n }));
       B().save(); ui().qa = null; B().closeSheet(); B().toast(ds.id ? 'Saved' : 'Added');
     },
     'food-new': () => { ui().nf = null; B().sheet('food-new', {}); },
@@ -461,7 +529,7 @@
     'scan-go': () => { const i = document.getElementById('scan-code'); if (i) lookup(i.value); },
     'food-copy': ds => {
       const src = live('foodLog').filter(e => e.day === ds.from);
-      src.forEach(e => S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: Date.now(), day: day(), meal: e.meal, foodId: e.foodId, name: e.name, brand: e.brand, g: e.g, n: B().clone(e.n) })));
+      src.forEach(e => S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: atFor(day()), day: day(), meal: e.meal, foodId: e.foodId, name: e.name, brand: e.brand, g: e.g, n: B().clone(e.n) })));
       B().save(); B().render(); B().toast('Copied ' + src.length + ' items. Edit anything that changed');
     },
     'meal-save-open': () => B().sheet('meal-save'),
@@ -473,7 +541,7 @@
     },
     'meal-add': ds => {
       const m = live('meals').find(x => x.id === ds.id); if (!m) return;
-      m.items.forEach(it => S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: Date.now(), day: day(), meal: it.meal || mealNow(), foodId: it.foodId, name: it.name, brand: it.brand, g: it.g, n: B().clone(it.n) })));
+      m.items.forEach(it => S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: atFor(day()), day: day(), meal: it.meal || mealFor(day()), foodId: it.foodId, name: it.name, brand: it.brand, g: it.g, n: B().clone(it.n) })));
       B().save(); B().closeSheet(); B().toast('Added ' + m.name);
     },
     'meal-del': ds => { S().deleted.push(ds.id); B().save(); refreshResults(); },
@@ -491,6 +559,8 @@
       B().save(); ui().tgt = null; B().closeSheet(); B().toast('Targets saved');
     }
   });
+  const submitted = () => { if (window.B3Remind) window.B3Remind.sync(); };
+  function moveTo(e, k) { if (validDay(k) && k !== e.day) { e.day = k; e.at = atFor(k); } }
   function updAmt() {
     const s = ui().sheet, d = ui().amt;
     const i = document.getElementById('amt-g'); if (i && document.activeElement !== i) i.value = d.g;
@@ -509,6 +579,9 @@
     return false;
   });
   X.changes.push(t => {
+    if (t.id === 'food-date') { if (validDay(t.value)) goDay(t.value); B().render(); return true; }
+    if (t.id === 'amt-day' && ui().amt) { ui().amt.day = t.value; return true; }
+    if (t.id === 'qa-day' && ui().qa) { ui().qa.day = t.value; return true; }
     if (t.dataset.sugarNatural) {
       const f = live('foods').find(x => x.id === t.dataset.sugarNatural);
       if (f) { f.sugarNatural = t.checked; touch(f); B().save(); updAmt(); }
@@ -525,5 +598,15 @@
     if (t.id && t.id.indexOf('tgt-') === 0 && ui().tgt) { B().render(); return true; }
     return false;
   });
-  window.B3Food = { lookup, addEntry, findFood, dbList };
+  // The app can sit open for days: when a new day has started, stop showing (and adding to) the old one.
+  let seen = today();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !B() || !B().state || seen === today()) return;
+    seen = today();
+    if (ui().sheet) return;   // mid-entry: leave the chosen day alone
+    ui().foodDay = null;
+    if (ui().view === 'food' || ui().view === 'home') B().render();
+  });
+  function openDay(k) { seen = today(); goDay(k); B().setView('food'); }
+  window.B3Food = { lookup, addEntry, findFood, dbList, openDay };
 })();

@@ -8,5 +8,11 @@
   },
   "server": {
     "androidScheme": "https"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_b3",
+      "iconColor": "#9B7BFF"
+    }
   }
 }

@@ -115,6 +115,54 @@
     return out;
   }
 
+  // ---------------------------------------------------------- submitted days
+  // Food entries are a draft until the day is submitted. Submitting stores a copy of the day's totals in
+  // foodDays, and only that copy feeds averages, the sugar record, learned maintenance and the check-in.
+  // Editing a submitted day therefore changes nothing on record until it is submitted again.
+  // A withdrawn day keeps its record with open: true (its id is reused, so it is never tombstoned).
+  function records(st) {
+    const by = {};
+    (st.foodDays || []).forEach(r => { if (r && r.day && r.t && !r.open) by[r.day] = r; });
+    return by;
+  }
+  const sameTotals = (a, b) => NUTS.every(k => Math.abs((+a[k] || 0) - (+b[k] || 0)) < 0.05);
+  // state: empty | draft (entries, not submitted) | submitted | changed (edited since it was submitted)
+  function dayStatus(st, day) {
+    const t = dayTotals(live(st.foodLog, st.deleted), day), rec = records(st)[day] || null;
+    const state = rec ? (t.n && sameTotals(t, rec.t) ? 'submitted' : 'changed') : t.n ? 'draft' : 'empty';
+    return { state, t, rec };
+  }
+  function submitDay(st, day, now, auto) {
+    if (!Array.isArray(st.foodDays)) st.foodDays = [];
+    const t = dayTotals(live(st.foodLog, st.deleted), day);
+    let r = st.foodDays.find(x => x.day === day);
+    if (!r) { r = { id: 'fd-' + day, day }; st.foodDays.push(r); }
+    r.at = now; r.t = t; r.open = !t.n;      // no food left: the day comes off the record
+    r.updatedAt = auto ? 1 : now;            // an automatic record never beats a real submission when copies merge
+    if (auto) r.auto = true; else delete r.auto;
+    return r;
+  }
+  function withdrawDay(st, day, now) {
+    const r = (st.foodDays || []).find(x => x.day === day);
+    if (r) { r.open = true; r.updatedAt = now; }
+  }
+  // Past days (newest first) with food that isn't on the record as it stands.
+  function pendingDays(st, now, n) {
+    const today = dayKey(now), out = [];
+    for (let i = 1; i <= (n || 7); i++) { const k = addDays(today, -i), s = dayStatus(st, k); if (s.state === 'draft' || s.state === 'changed') out.push(Object.assign({ day: k }, s)); }
+    return out;
+  }
+  // Days logged before submitting existed already counted, so they keep counting. Today stays a draft.
+  function migrateDays(st, now) {
+    const today = dayKey(now), have = {};
+    (st.foodDays || []).forEach(r => { have[r.day] = 1; });
+    const days = {};
+    live(st.foodLog, st.deleted).forEach(e => { if (e.day && e.day < today && !have[e.day]) days[e.day] = 1; });
+    Object.keys(days).sort().forEach(k => submitDay(st, k, now, true));
+    st.foodDaysFrom = today;
+    return st;
+  }
+
   // ---------------------------------------------------------- energy needs
   // Mifflin-St Jeor resting energy. sex: 'm' | 'f'.
   function bmr(p, kg, now) {
@@ -147,7 +195,7 @@
     return round1(last.reduce((t, x) => t + x.kg, 0) / last.length);
   }
 
-  // Learn maintenance from the last 28 days: intake on fully logged days, minus the energy in the
+  // Learn maintenance from the last 28 days: intake on submitted, complete days, minus the energy in the
   // weight trend. Blended with the formula until there is enough data (about 3 weeks).
   function maintenance(st, now) {
     const today = dayKey(now), from = addDays(today, -28);
@@ -155,12 +203,12 @@
     const p = st.profile || {};
     const b = bmr(p, kg, now);
     const prior = b ? r10(b * (p.activity || 1.55)) : null;
-    const log = live(st.foodLog, st.deleted);
+    const recs = records(st);
     const skip = (st.nutrition && st.nutrition.skipDays) || {};
     const days = [];
     for (let k = from; k < today; k = addDays(k, 1)) {
-      const t = dayTotals(log, k);
-      if (t.n > 0 && t.kcal >= 800 && !skip[k]) days.push({ day: k, kcal: t.kcal });
+      const t = recs[k] && recs[k].t;
+      if (t && t.kcal >= 800 && !skip[k]) days.push({ day: k, kcal: t.kcal });
     }
     const w = dailyWeights(st.weighIns, st.deleted).filter(x => x.day >= from && x.day < today);
     const span = w.length >= 2 ? daysBetween(w[0].day, w[w.length - 1].day) : 0;
@@ -211,10 +259,10 @@
     const pct = goal === 'who5' ? 0.05 : 0.10;
     return Math.round((kcal || 2000) * pct / 4);
   }
-  // Added sugar per day over the last n days (oldest first), for the sugar strip and check-in.
+  // Added sugar per day over the last n days (oldest first). logged = submitted; draft = food not yet submitted.
   function sugarDays(st, now, n) {
-    const log = live(st.foodLog, st.deleted), today = dayKey(now), out = [];
-    for (let i = n - 1; i >= 0; i--) { const k = addDays(today, -i), t = dayTotals(log, k); out.push({ day: k, logged: t.n > 0, fsug: t.fsug, sug: t.sug }); }
+    const log = live(st.foodLog, st.deleted), today = dayKey(now), recs = records(st), out = [];
+    for (let i = n - 1; i >= 0; i--) { const k = addDays(today, -i), rec = recs[k], t = rec ? rec.t : dayTotals(log, k); out.push({ day: k, logged: !!rec, draft: !rec && t.n > 0, fsug: t.fsug, sug: t.sug }); }
     return out;
   }
 
@@ -231,10 +279,10 @@
   // ---------------------------------------------------------- weekly review
   function week(st, now) {
     const today = dayKey(now), from = addDays(today, -7);
-    const log = live(st.foodLog, st.deleted);
+    const recs = records(st);
     const inRange = k => k >= from && k < today;
     const dayKeys = []; for (let k = from; k < today; k = addDays(k, 1)) dayKeys.push(k);
-    const logged = dayKeys.map(k => dayTotals(log, k)).filter(t => t.n > 0);
+    const logged = dayKeys.filter(k => recs[k]).map(k => recs[k].t);
     const avg = k => (logged.length ? Math.round(logged.reduce((t, d) => t + d[k], 0) / logged.length) : null);
     const sessions = (st.sessions || []).filter(s => s.finishedAt && inRange(dayKey(s.finishedAt)));
     // Sleep is filed under the morning you woke, so the last 7 nights end with last night (today's key).
@@ -246,7 +294,7 @@
     const m = tg.m;
     return {
       from, to: addDays(today, -1), sessions: sessions.length, sets: sessions.reduce((t, s) => t + (s.exercises || []).reduce((a, e) => a + (e.sets || []).length, 0), 0),
-      daysLogged: logged.length, kcal: avg('kcal'), p: avg('p'), c: avg('c'), f: avg('f'), fib: avg('fib'),
+      daysLogged: logged.length, pending: pendingDays(st, now, 7).length, kcal: avg('kcal'), p: avg('p'), c: avg('c'), f: avg('f'), fib: avg('fib'),
       proteinDaysHit: tg.ready && tg.proteinMin ? logged.filter(d => d.p >= tg.proteinMin).length : null,
       sleep: sl.length ? round1(sl.reduce((t, x) => t + x.hours, 0) / sl.length) : null, sleepNights: sl.length,
       steps: steps.length ? Math.round(steps.reduce((t, x) => t + x.steps, 0) / steps.length) : null,
@@ -256,6 +304,6 @@
   }
 
   root.Nutrition = { NUTS, KCAL_PER_KG, ACTIVITY, GOALS, dayKey, keyDate, addDays, daysBetween, scale, entryNutrients, fromDbRow, fromOff, plausible, search, sugarLimit, sugarDays,
-    dayTotals, recents, live, bmr, dailyWeights, latestWeight, maintenance, targets, guard, week, slope };
+    dayTotals, recents, live, records, dayStatus, submitDay, withdrawDay, pendingDays, migrateDays, bmr, dailyWeights, latestWeight, maintenance, targets, guard, week, slope };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Nutrition;
 })(typeof window !== 'undefined' ? window : globalThis);

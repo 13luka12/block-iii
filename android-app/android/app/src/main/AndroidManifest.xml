@@ -42,6 +42,8 @@
     <!-- Barcode scanner and form-check recording -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Food reminder: ordinary notifications. A few minutes' delay is fine, so no exact-alarm access. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
     <!-- Health Connect: Block III only READS steps, sleep, weight and resting heart rate, and never writes.
          The health plugin declares many more; remove them so Android never offers them. -->
     <uses-permission android:name="android.permission.health.WRITE_STEPS" tools:node="remove" />

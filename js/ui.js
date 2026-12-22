@@ -36,14 +36,15 @@
     return { schema: 3, createdAt: Date.now(), customPrograms: [], runs: [], activeRunId: null, sessions: [], active: null,
       settings: { bodyweight: null, sound: true, wakeLock: true }, lastBackupAt: null, lastSnapDay: null, deleted: [],
       weighIns: [], weightGoal: null,
-      foods: [], foodLog: [], meals: [], nutrition: null, profile: null, sleep: [], habitLog: [], habits: null, plan: null,
+      foods: [], foodLog: [], foodDays: [], foodDaysFrom: window.Nutrition.dayKey(Date.now()), meals: [], nutrition: null, profile: null, sleep: [], habitLog: [], habits: null, plan: null,
       formChecks: [], daily: [], checkins: [], importedB2At: null };
   }
   function normalise(s) {
-    const d = defaultState();
+    const d = defaultState(), beforeSubmitting = s.foodDaysFrom == null;
     Object.keys(d).forEach(k => { if (s[k] === undefined) s[k] = d[k]; });
     s.settings = Object.assign({}, d.settings, s.settings || {});
-    ['customPrograms', 'runs', 'sessions', 'deleted', 'weighIns', 'foods', 'foodLog', 'meals', 'sleep', 'habitLog', 'formChecks', 'daily', 'checkins'].forEach(k => { if (!Array.isArray(s[k])) s[k] = []; });
+    ['customPrograms', 'runs', 'sessions', 'deleted', 'weighIns', 'foods', 'foodLog', 'foodDays', 'meals', 'sleep', 'habitLog', 'formChecks', 'daily', 'checkins'].forEach(k => { if (!Array.isArray(s[k])) s[k] = []; });
+    if (beforeSubmitting) window.Nutrition.migrateDays(s, Date.now());
     if (s.active && (!Array.isArray(s.active.exercises))) s.active = null;
     if (s.active) { s.active.draft = s.active.draft || {}; if (typeof s.active.cursor !== 'number') s.active.cursor = 0; }
     return s;
