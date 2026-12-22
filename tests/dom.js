@@ -5,7 +5,7 @@ const { JSDOM } = require('jsdom');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 const ROOT = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
-const scripts = ['js/exercises.js', 'js/programs.js', 'js/engine.js', 'js/store.js', 'js/native.js', 'js/nutrition.js', 'js/foods-db.js', 'js/dishes.js', 'js/pose.js', 'js/ui.js', 'js/ui-today.js', 'js/ui-food.js', 'js/ui-form.js', 'js/health.js', 'js/remind.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8'));
+const scripts = ['js/exercises.js', 'js/programs.js', 'js/engine.js', 'js/store.js', 'js/native.js', 'js/nutrition.js', 'js/foods-db.js', 'js/dishes.js', 'js/pose.js', 'js/ui.js', 'js/ui-today.js', 'js/ui-food.js', 'js/ui-form.js', 'js/health.js', 'js/remind.js', 'js/ui-recomp.js', 'js/ui-move.js', 'js/autobackup.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8'));
 
 function device() {
   return { idb: new IDBFactory(), ls: { m: {}, getItem(k) { return k in this.m ? this.m[k] : null; }, setItem(k, v) { this.m[k] = String(v); }, removeItem(k) { delete this.m[k]; } } };

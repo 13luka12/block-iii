@@ -105,7 +105,7 @@
       h += '<b>Not submitted yet</b><p class="muted small">' + items + ', ' + t.kcal + ' kcal. Saved on this phone, but left out of your averages and targets until you submit.</p>';
     }
     if (t.n) h += '<label class="chk"><input type="checkbox" data-food-skip="' + k + '"' + (skip[k] ? ' checked' : '') + '> I didn\'t log everything this day</label>' +
-      '<p class="muted small">Tick this and the day is left out when the app learns your maintenance.</p>';
+      '<p class="muted small">Tick this and the day is left out of your averages and learned maintenance.</p>';
     if (ds.state !== 'submitted') h += '<button class="btn big" data-act="food-submit">' + (!t.n ? 'Take this day off the record' : ds.state === 'changed' ? 'Submit changes' : 'Submit ' + (isToday ? 'today' : dayName(k))) + '</button>';
     return h + '</section>';
   }
@@ -117,13 +117,13 @@
     const scale = Math.max(lim * 1.25, v);   // room past the limit so "over" is visible
     const days = N.sugarDays(S(), N.keyDate(k).getTime() + 12 * 36e5, 7);
     const top = Math.max(lim * 1.4, ...days.map(d => d.fsug));
-    const logged = days.filter(d => d.logged), under = logged.filter(d => d.fsug <= lim).length;
+    const logged = days.filter(d => d.logged && !d.partial), under = logged.filter(d => d.fsug <= lim).length;
     return '<div class="sugar ' + state + '">' +
       '<div class="sugar-head"><span>Added sugar</span><span class="num"><b>' + Math.round(v) + '</b> of ' + lim + ' g limit</span></div>' +
       '<div class="sugar-bar" role="img" aria-label="' + Math.round(v) + ' of ' + lim + ' grams of added sugar"><b style="width:' + Math.min(100, v / scale * 100) + '%"></b><i style="left:' + (lim / scale * 100) + '%"></i></div>' +
       '<div class="sugar-week" aria-hidden="true">' + days.map(d => '<span class="' + (d.draft ? 'draft' : !d.logged ? 'none' : d.fsug > lim ? 'over' : '') + (d.day === k ? ' cur' : '') + '"><b style="height:' + (d.logged || d.draft ? Math.max(4, Math.min(100, d.fsug / top * 100)) : 4) + '%"></b></span>').join('') +
       '<i style="bottom:' + (lim / top * 100) + '%"></i></div>' +
-      '<div class="sugar-foot muted small"><span>' + (logged.length ? 'Under the limit ' + under + ' of ' + logged.length + ' submitted days' : 'Submitted days are counted here') + '</span>' +
+      '<div class="sugar-foot muted small"><span>' + (logged.length ? 'Under the limit ' + under + ' of ' + logged.length + ' complete days' : 'Submitted days are counted here') + '</span>' +
       '<span>Total sugar ' + Math.round(t.sug || 0) + ' g</span></div></div>';
   }
   function entriesHtml(log, k) {
@@ -555,6 +555,8 @@
       st.profile = touch({ sex: d.sex, birthYear: by, heightCm: cm, activity: +d.activity });
       let sugarGoal = d.sugarMode;
       if (d.sugarMode === 'own') { sugarGoal = Math.round(+d.sugarG); if (!(sugarGoal >= 5 && sugarGoal <= 300)) return B().toast('Enter a daily added-sugar limit between 5 and 300 g'); }
+      // One goal everywhere: a dated gain plan belongs to the 'gain' goal only, and restarts if you come back to it.
+      if (st.weightGoal && d.goal !== N.goalOf(st)) { st.deleted.push(st.weightGoal.id); st.weightGoal = null; }
       st.nutrition = touch(Object.assign({}, st.nutrition || {}, { goal: d.goal, proteinPerKg: +d.proteinPerKg, kcalManual: +d.kcalManual > 0 ? +d.kcalManual : null, sugarGoal }));
       B().save(); ui().tgt = null; B().closeSheet(); B().toast('Targets saved');
     }

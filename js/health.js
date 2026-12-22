@@ -1,6 +1,6 @@
 /* Garmin and other wearables, via Android Health Connect. Only works inside the Block III Android app
    (this same web app bundled in a thin wrapper), because browsers can't reach Health Connect.
-   Reads steps, sleep, resting heart rate and weight. Never writes anything to Health Connect.
+   Reads steps, sleep, resting heart rate, weight and recorded activities. Never writes anything to Health Connect.
    Manual entries win: if you typed your sleep or weight for a day, the device value doesn't replace it. */
 (function () {
   'use strict';
@@ -9,7 +9,11 @@
   const S = () => B().state;
   const live = k => N.live(S()[k], S().deleted);
   const RELEASES = 'https://github.com/13luka12/block-iii/releases/latest';
-  const READ = ['steps', 'sleep', 'weight', 'restingHeartRate'];
+  const READ = ['steps', 'sleep', 'weight', 'restingHeartRate', 'workouts'];
+  // Recorded activities that count as aerobic. true = vigorous. Strength, yoga and the like are left out.
+  const AEROBIC = { walking: false, hiking: false, cycling: false, bikingStationary: false, swimming: false, swimmingPool: false, swimmingOpenWater: false, elliptical: false, rowing: false, rowingMachine: false,
+    dancing: false, dance: false, stairClimbing: false, stairClimbingMachine: false, soccer: false, basketball: false, tennis: false, skating: false, running: true, runningTreadmill: true, highIntensityIntervalTraining: true };
+  const LABEL = { bikingStationary: 'Indoor bike', runningTreadmill: 'Treadmill run', highIntensityIntervalTraining: 'HIIT', swimmingPool: 'Swimming', swimmingOpenWater: 'Swimming', rowingMachine: 'Rowing', stairClimbing: 'Stairs', stairClimbingMachine: 'Stairs', walking: 'Walk', running: 'Run', cycling: 'Ride', hiking: 'Hike' };
   const plugin = () => {
     const c = window.Capacitor;
     return c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.Health ? c.Plugins.Health : null;
@@ -58,6 +62,15 @@
       const id = 'hc-w-' + (s.platformId || at);
       if (!st.weighIns.some(w => w.id === id)) st.weighIns.push({ id, at, kg: Math.round(s.value * 100) / 100, src: 'hc' });
     });
+    // A session you typed in for the same activity and day wins over the watch's copy.
+    st.cardio = st.cardio || [];
+    (data.workouts || []).forEach(x => {
+      const at = Date.parse(x.startDate), min = Math.round((x.duration > 0 ? x.duration : (Date.parse(x.endDate) - at) / 1000) / 60);
+      if (!(x.workoutType in AEROBIC) || !(min >= 5 && min < 1000)) return;
+      const day = N.dayKey(at), name = LABEL[x.workoutType] || x.workoutType.charAt(0).toUpperCase() + x.workoutType.slice(1), id = 'hc-c-' + (x.platformId || at);
+      if (st.cardio.some(c => c.id === id) || N.live(st.cardio, st.deleted).some(c => c.src !== 'hc' && c.day === day && c.name === name)) return;
+      st.cardio.push(touch({ id, at, day, min, name, vig: AEROBIC[x.workoutType], src: 'hc' }));
+    });
     st.weighIns.sort((a, b) => a.at - b.at);
     st.healthSync = touch(Object.assign({}, st.healthSync || {}, { connected: true, lastSync: now }));
     return st;
@@ -76,9 +89,10 @@
       h.queryAggregated(Object.assign({ dataType: 'steps', bucket: 'day', aggregation: 'sum' }, range)).then(r => r.samples).catch(() => []),
       h.queryAggregated(Object.assign({ dataType: 'restingHeartRate', bucket: 'day', aggregation: 'average' }, range)).then(r => r.samples).catch(() => []),
       h.readSamples(Object.assign({ dataType: 'sleep', limit: 200 }, range)).then(r => r.samples).catch(() => []),
-      h.readSamples(Object.assign({ dataType: 'weight', limit: 200 }, range)).then(r => r.samples).catch(() => [])
-    ])).then(([steps, rhr, sleep, weight]) => {
-      ingest(S(), { steps, rhr, sleep, weight }, Date.now());
+      h.readSamples(Object.assign({ dataType: 'weight', limit: 200 }, range)).then(r => r.samples).catch(() => []),
+      h.queryWorkouts ? h.queryWorkouts(Object.assign({ limit: 100 }, range)).then(r => r.workouts).catch(() => []) : []
+    ])).then(([steps, rhr, sleep, weight, workouts]) => {
+      ingest(S(), { steps, rhr, sleep, weight, workouts }, Date.now());
       B().save(); B().render();
       if (interactive) B().toast('Synced from Health Connect');
       return true;
@@ -101,7 +115,7 @@
     h += hs.connected ? '<div class="li"><span>Last sync</span><b>' + (hs.lastSync ? b.fmtDate(hs.lastSync) + ' ' + new Date(hs.lastSync).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }) : 'Never') + '</b></div>' : '';
     if (lastErr) h += '<div class="insight warn"><p>' + b.esc(lastErr) + '</p></div>';
     h += '<button class="btn" data-act="hc-sync">' + (hs.connected ? 'Sync now' : 'Connect Health Connect') + '</button>' +
-      '<p class="muted small">In Garmin Connect, switch on Health Connect (Settings → Connected Apps) so your Vívosmart data reaches it. Garmin sometimes writes steps late: if a day looks low, sync again later. Calories burned from the watch are not used for food targets: wrist-worn calorie estimates are much less accurate than your logging plus weight trend.</p></section>';
+      '<p class="muted small">In Garmin Connect, switch on Health Connect (Settings → Connected Apps) so your Vívosmart data reaches it. Garmin sometimes writes steps late: if a day looks low, sync again later. Walks, runs and rides you record on the watch count toward your weekly cardio; tap Sync now once to allow that. Calories burned from the watch are not used for food targets: wrist-worn calorie estimates are much less accurate than your logging plus weight trend.</p></section>';
     return h;
   }
 

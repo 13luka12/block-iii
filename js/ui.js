@@ -35,7 +35,7 @@
   function defaultState() {
     return { schema: 3, createdAt: Date.now(), customPrograms: [], runs: [], activeRunId: null, sessions: [], active: null,
       settings: { bodyweight: null, sound: true, wakeLock: true }, lastBackupAt: null, lastSnapDay: null, deleted: [],
-      weighIns: [], weightGoal: null,
+      weighIns: [], waists: [], cardio: [], move: null, weightGoal: null,
       foods: [], foodLog: [], foodDays: [], foodDaysFrom: window.Nutrition.dayKey(Date.now()), meals: [], nutrition: null, profile: null, sleep: [], habitLog: [], habits: null, plan: null,
       formChecks: [], daily: [], checkins: [], importedB2At: null };
   }
@@ -43,7 +43,7 @@
     const d = defaultState(), beforeSubmitting = s.foodDaysFrom == null;
     Object.keys(d).forEach(k => { if (s[k] === undefined) s[k] = d[k]; });
     s.settings = Object.assign({}, d.settings, s.settings || {});
-    ['customPrograms', 'runs', 'sessions', 'deleted', 'weighIns', 'foods', 'foodLog', 'foodDays', 'meals', 'sleep', 'habitLog', 'formChecks', 'daily', 'checkins'].forEach(k => { if (!Array.isArray(s[k])) s[k] = []; });
+    ['customPrograms', 'runs', 'sessions', 'deleted', 'weighIns', 'foods', 'foodLog', 'foodDays', 'waists', 'cardio', 'meals', 'sleep', 'habitLog', 'formChecks', 'daily', 'checkins'].forEach(k => { if (!Array.isArray(s[k])) s[k] = []; });
     if (beforeSubmitting) window.Nutrition.migrateDays(s, Date.now());
     if (s.active && (!Array.isArray(s.active.exercises))) s.active = null;
     if (s.active) { s.active.draft = s.active.draft || {}; if (typeof s.active.cursor !== 'number') s.active.cursor = 0; }
@@ -51,7 +51,11 @@
   }
   const allPrograms = () => BUILTIN.concat(state.customPrograms || []);
   const getProgram = id => allPrograms().find(p => p.id === id) || null;
-  const wStatus = () => E.weightStatus(state.weighIns, state.weightGoal, Date.now());
+  // One goal for the whole app (Food targets). The dated gain plan only applies while that goal is 'gain',
+  // so a plan imported from Block II can't argue with a recomp.
+  const goalNow = () => window.Nutrition.goalOf(state);
+  const setGoal = g => { state.nutrition = Object.assign({}, state.nutrition || {}, { goal: g, updatedAt: Date.now() }); };
+  const wStatus = () => E.weightStatus(state.weighIns, goalNow() === 'gain' ? state.weightGoal : null, Date.now());
   const activeRun = () => state.runs.find(r => r.id === state.activeRunId && !r.endedAt) || null;
 
   // If another running copy of the app saved since we last did, merge its data in first,
@@ -194,6 +198,7 @@
         return '<li><span>' + esc(exName(s.exId)) + '</span><span class="num muted">' + sets + '×' + s.low + '–' + s.high +
           (t.weight != null ? ' · <b class="' + (t.action === 'load-up' ? 'up' : t.action === 'deload' ? 'dn' : '') + '">' + loadTxt(EX[s.exId], t.weight) + '</b>' : '') + '</span></li>';
       }).join('') + '</ul>' +
+      (pr.deloadWeek && !state.active ? deloadChoice(run, f, now) : '') +
       (state.active ? '<button class="btn big" data-act="resume">Resume workout</button>'
         : '<button class="btn big" data-act="start-session" data-i="' + di + '">Start ' + esc(day.id) + ' · ' + esc(day.name) + '</button>') + '</section>';
     if (!state.active) h += quickCard();
@@ -209,6 +214,14 @@
     return h;
   }
   const stat = (v, l, cls) => '<div class="stat ' + (cls || '') + '"><b class="num">' + v + '</b><small>' + l + '</small></div>';
+  // The final-week deload is optional. The evidence for needing one is thin, so advise from the log.
+  function deloadChoice(run, f, now) {
+    const N = window.Nutrition, st = E.liftMomentum(f, now).stalled.length, sl = N.week(state, now).sleep;
+    const why = [st >= 2 ? st + ' lifts are stalling' : '', sl != null && sl < 6.5 ? 'you\'re averaging ' + num(sl) + ' h sleep' : ''].filter(Boolean);
+    return '<div class="insight ' + (why.length ? 'warn' : '') + '"><b>' + (run.skipDeload ? 'Deload skipped' : 'Deload week is optional') + '</b><p>' +
+      (why.length ? 'Worth taking: ' + why.join(' and ') + '.' : 'Nothing in your log says you need it. Take it if your joints ache or you feel run down; otherwise train as normal.') +
+      '</p><button class="btn-sm" data-act="deload-toggle">' + (run.skipDeload ? 'Take the deload' : 'Skip the deload') + '</button></div>';
+  }
   const deloadSets = n => Math.max(1, Math.round(n * 0.6));
 
   function chooseProgram() {
@@ -273,7 +286,9 @@
   }
   function backupNudge() {
     const f = E.finished(state.sessions);
-    if (!f.length) return '';
+    if (!f.length && (state.foodDays || []).length < 3) return '';
+    // With weekly copies already on the phone, only nudge monthly for one kept somewhere else.
+    if (window.B3Backup && window.B3Backup.healthy() && state.lastBackupAt && Date.now() - state.lastBackupAt < 28 * E.DAY) return '';
     const since = state.lastBackupAt ? f.filter(s => s.finishedAt > state.lastBackupAt).length : f.length;
     const days = state.lastBackupAt ? (Date.now() - state.lastBackupAt) / E.DAY : 99;
     if (since < 3 && days < 7) return '';
@@ -538,7 +553,7 @@
     const now = Date.now();
     const f = E.finished(state.sessions);
     const pcards = () => (EXT.progressCards || []).map(fn => fn() || '').join('');
-    if (!f.length) return '<section class="card center"><div class="eyebrow">Progress</div><h2>Nothing here yet</h2><p class="muted">Finish your first session and your charts, records and coaching notes will appear here.</p></section>' + weightCard(true) + pcards();
+    if (!f.length) return '<section class="card center"><div class="eyebrow">Progress</div><h2>Nothing here yet</h2><p class="muted">Finish your first session and your charts, records and coaching notes will appear here.</p></section>' + weightCard(true) + (window.B3Recomp ? window.B3Recomp.card() : '') + pcards();
     const st = E.stats(state, allPrograms(), now);
     const run = activeRun(), prog = run && getProgram(run.programId);
     const pr = prog ? E.runProgress(run, prog, f, now) : null;
@@ -547,7 +562,7 @@
     h += '<section class="stats4 card">' + stat(st.sessions, 'Sessions') + stat(st.prs, 'PRs') + stat((st.tonnage / 1000).toFixed(1) + 't', 'Lifted') + stat(st.streak + 'w', 'Streak', st.streak >= 2 ? 'go' : '') + '</section>';
 
     const ins = E.insights({ sessions: f, EX, now, progress: pr, run, consistency: cons, weight: wStatus() });
-    h += weightCard(true);
+    h += weightCard(true) + (window.B3Recomp ? window.B3Recomp.card() : '');
     h += '<section class="card"><div class="eyebrow">Coach review</div>' + (ins.length ? ins.map(insightHtml).join('') : '<p class="muted">Nothing to flag. Keep doing what you are doing.</p>') + '</section>';
 
     // lift chart
@@ -671,7 +686,7 @@
   function weightCard(summaryOnly) {
     const ws = wStatus(), t = todayEntry();
     let h = '<section class="card wcard"><div class="row-between"><div class="eyebrow">Bodyweight</div><button class="link" data-act="nav" data-v="weight">' +
-      (ws.plan ? 'Goal & trend' : 'Set a goal') + ' ' + ICON.right + '</button></div>';
+      (ws.plan ? 'Goal & trend' : 'Trend') + ' ' + ICON.right + '</button></div>';
     if (ws.last) {
       h += '<div class="wline"><b class="num">' + f1(ws.trend) + ' kg</b><span class="muted small">trend</span>' + statusChip(ws) + '</div>' +
         '<div class="muted small num">' + (ws.rate ? sgn(ws.rate.kgPerWeek) + ' kg/week over ' + ws.rate.span + ' days' : 'Rate needs 4+ weigh-ins over 10+ days') +
@@ -702,7 +717,7 @@
       if (ins.length) h += '<section class="card"><div class="eyebrow">Coach</div>' + ins.map(insightHtml).join('') + '</section>';
     }
 
-    h += plan && !ui.goalDraft ? goalSummary(ws) : goalForm(ws);
+    h += plan && !ui.goalDraft ? goalSummary(ws) : goalNow() === 'gain' || ui.goalDraft ? goalForm(ws) : goalCard(ws);
 
     if (ws.daily.length) {
       const rows = ws.daily.slice().reverse();
@@ -714,6 +729,13 @@
     return h;
   }
 
+  function goalCard(ws) {
+    const N = window.Nutrition, g = goalNow(), gd = N.guard(g, ws.rate ? ws.rate.kgPerWeek : null, ws.trend);
+    return '<section class="card"><div class="eyebrow">Goal</div><h3>' + esc(N.GOALS[g].label) + '</h3>' +
+      '<p class="muted small">' + (g === 'recomp' ? 'Weight should stay roughly flat while your lifts climb and your waist holds or shrinks.' : 'Weight should fall slowly, by no more than about 1% a week.') + ' Food targets, this page and the coach all follow this one goal.</p>' +
+      (gd ? '<div class="insight ' + (gd.level === 'ok' ? 'good' : 'warn') + '"><p>' + esc(gd.text) + '</p></div>' : '') +
+      '<div class="btn-row"><button class="btn ghost" data-act="food-targets">Change goal</button><button class="btn ghost" data-act="goal-new">Plan a lean gain</button></div></section>';
+  }
   function goalSummary(ws) {
     const p = ws.plan, now = Date.now();
     const weeksIn = Math.max(0, Math.min(p.weeks, Math.floor((now - p.startAt) / (7 * E.DAY))));
@@ -751,7 +773,7 @@
         '</b><small class="num">' + E.PACES[k].lo + '–' + E.PACES[k].hi + '%/wk</small></button>').join('') + '</div>' +
       '<div id="g-preview">' + goalPreview() + '</div>' +
       '<div class="btn-row"><button class="btn" data-act="goal-save">' + (g.editing ? 'Save goal' : 'Start goal') + '</button>' +
-      (g.editing ? '<button class="btn ghost" data-act="goal-cancel">Cancel</button>' : '') + '</div></section>';
+      (g.editing || goalNow() !== 'gain' ? '<button class="btn ghost" data-act="goal-cancel">Cancel</button>' : '') + '</div></section>';
   }
 
   function logWeight() {
@@ -1120,6 +1142,7 @@
         return setView('home');
       }
       case 'end-run': { const r = activeRun(); if (r) r.endedAt = Date.now(); state.activeRunId = null; save(); return setView('home'); }
+      case 'deload-toggle': { const r = activeRun(); if (r) { r.skipDeload = !r.skipDeload; save(); render(); toast(r.skipDeload ? 'Training as normal this week' : 'Deload on: fewer sets this week'); } return; }
       case 'dup-program': return openBuilder(getProgram(ds.id), false);
       case 'edit-program': return openBuilder(getProgram(ds.id), true);
       case 'new-program': return openBuilder(null, false);
@@ -1218,6 +1241,7 @@
       }
       case 'g-pace': ui.goalDraft.pace = ds.v; return render();
       case 'goal-edit': { const gl = state.weightGoal; ui.goalDraft = { startKg: num(gl.startKg), weeks: gl.weeks, pace: gl.pace, editing: true }; render(); const el2 = document.getElementById('goal-form'); if (el2 && el2.scrollIntoView) el2.scrollIntoView(); return; }
+      case 'goal-new': goalDraft(wStatus()); render(); { const gf = document.getElementById('goal-form'); if (gf && gf.scrollIntoView) gf.scrollIntoView(); } return;
       case 'goal-cancel': ui.goalDraft = null; return render();
       case 'goal-save': {
         const g = ui.goalDraft, start = parseFloat(String(g.startKg).replace(',', '.'));
@@ -1225,9 +1249,10 @@
         const old = state.weightGoal;
         state.weightGoal = g.editing && old ? Object.assign({}, old, { startKg: E.round2(start), weeks: g.weeks, pace: g.pace })
           : { id: 'goal-' + uid(), startKg: E.round2(start), startAt: Date.now(), weeks: g.weeks, pace: g.pace };
+        setGoal('gain');
         ui.goalDraft = null; save(); render(); return toast(g.editing ? 'Goal updated' : 'Goal started');
       }
-      case 'goal-end': if (state.weightGoal) { state.deleted.push(state.weightGoal.id); state.weightGoal = null; } ui.goalDraft = null; save(); render(); return toast('Goal ended. Weigh-ins kept');
+      case 'goal-end': if (state.weightGoal) { state.deleted.push(state.weightGoal.id); state.weightGoal = null; } setGoal('recomp'); ui.goalDraft = null; save(); render(); return toast('Back to recomp at maintenance. Weigh-ins kept');
       // more
       case 'export': return download();
       case 'share-backup': return shareBackup();
@@ -1330,6 +1355,7 @@
   let actx = null;
   function chime() {
     if (!state.settings.sound) return;
+    if (document.visibilityState === 'hidden' && window.B3Remind && window.B3Remind.restArmed()) return;   // the notification does it
     try { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); } catch (e) { /* ignore */ }
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
@@ -1403,5 +1429,5 @@
   window.__app = { get state() { return state; }, ui, act, render, get loaded() { return loaded; } };
   // Helpers shared with feature modules.
   window.B3 = { get state() { return state; }, ui, save, saveSoon, snap, render, setView, toast, esc, num, kg, fmtDate, fmtShort, uid, clone, ICON, stat,
-    exName, getProgram, activeRun, wStatus, sheet: (type, extra) => { ui.sheet = Object.assign({ type }, extra || {}); render(); }, closeSheet: () => { ui.sheet = null; render(); } };
+    exName, getProgram, activeRun, wStatus, backupPayload, sheet: (type, extra) => { ui.sheet = Object.assign({ type }, extra || {}); render(); }, closeSheet: () => { ui.sheet = null; render(); } };
 })();

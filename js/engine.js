@@ -245,7 +245,8 @@
     }
     return {
       done, total, week, weeks: program.weeks, complete, pct: Math.min(1, done / total),
-      deload: !!program.deloadFinal && !complete && week === program.weeks,
+      deloadWeek: !!program.deloadFinal && !complete && week === program.weeks,
+      deload: !!program.deloadFinal && !run.skipDeload && !complete && week === program.weeks,
       nextDayIdx, perWeek: days, thisWeek: sessionsInWeek(sessions, weekStart(now))
     };
   }
@@ -618,8 +619,8 @@
   }
 
   // Merge two states without losing anything: union by id, base wins ties.
-  const LIST_KEYS = ['foods', 'foodLog', 'foodDays', 'meals', 'sleep', 'habitLog', 'formChecks', 'daily', 'checkins'];
-  const OBJ_KEYS = ['nutrition', 'plan', 'profile', 'habits', 'healthSync'];
+  const LIST_KEYS = ['foods', 'foodLog', 'foodDays', 'waists', 'cardio', 'meals', 'sleep', 'habitLog', 'formChecks', 'daily', 'checkins'];
+  const OBJ_KEYS = ['nutrition', 'plan', 'profile', 'habits', 'healthSync', 'move'];
   function mergeState(base, inc) {
     const union = (a, b) => {
       const seen = {}, out = [];

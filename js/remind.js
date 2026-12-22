@@ -105,12 +105,45 @@
       listening = true;
       p.addListener('localNotificationActionPerformed', ev => {
         const x = ev && ev.notification && ev.notification.extra;
+        if (x && x.rest && S().active) return B().setView('workout');
         if (x && x.day && window.B3Food) window.B3Food.openDay(x.day);
       });
     }
     sync();
   }
+  // ---------------------------------------------------------- rest timer
+  // JavaScript timers are paused or slowed when the phone is locked or another app is open, so on leaving
+  // the app the end of the rest is handed to Android as an exact notification, and taken back on return.
+  const REST_ID = 8200;
+  let armed = false, restChain = Promise.resolve();
+  function rest() {
+    const p = plugin(), st = B() && B().state;
+    if (!p || !st) return Promise.resolve();
+    const r = st.active && st.active.rest, hidden = document.visibilityState === 'hidden';
+    if (!hidden) {
+      if (!armed) return restChain;
+      armed = false;
+      restChain = restChain.then(() => p.cancel({ notifications: [{ id: REST_ID }] }))
+        .then(() => p.removeDeliveredNotifications && p.removeDeliveredNotifications({ notifications: [{ id: REST_ID, title: '', body: '' }] })).catch(e => console.warn(e));
+      return restChain;
+    }
+    if (!st.settings.sound || !r || r.done || r.endsAt - Date.now() < 1000) return restChain;
+    const note = { id: REST_ID, title: 'Rest over', body: r.label.replace(/^Rest, then /, 'Next: '), channelId: 'rest', isExactNotification: true, schedule: { at: new Date(r.endsAt), allowWhileIdle: true }, extra: { rest: true } };
+    armed = true;
+    restChain = restChain.then(() => p.checkPermissions()).then(q => {
+      if (q.display !== 'granted') { armed = false; return; }
+      return Promise.resolve(p.createChannel({ id: 'rest', name: 'Rest timer', importance: 4, vibration: true })).then(() => p.schedule({ notifications: [note] }));
+    }).catch(e => { armed = false; console.warn(e); });
+    return restChain;
+  }
+  // Ask for notification permission once, the first time a rest starts.
+  X.afterRender.push(() => {
+    const p = plugin(), st = S();
+    if (!p || !st.active || !st.active.rest || !st.settings.sound || st.settings.restAsked) return;
+    st.settings.restAsked = true; B().save();
+    p.requestPermissions().catch(() => {});
+  });
   setTimeout(start, 300);
-  document.addEventListener('visibilitychange', () => { if (plugin()) sync(); });
-  window.B3Remind = { plan, sync, start, calUrl };
+  document.addEventListener('visibilitychange', () => { if (plugin()) { sync(); rest(); } });
+  window.B3Remind = { plan, sync, start, calUrl, rest, restArmed: () => armed };
 })();

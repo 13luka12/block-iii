@@ -165,13 +165,15 @@
       b.stat(w.daysLogged + '/7', 'Food days', w.pending ? 'warn' : '') + b.stat(w.sleep == null ? '—' : w.sleep + 'h', 'Sleep', w.sleep != null && w.sleep < 7 ? 'warn' : '') +
       b.stat(w.steps == null ? '—' : (w.steps / 1000).toFixed(1) + 'k', 'Steps') + '</div>';
     if (w.pending) h += '<div class="insight warn"><p>' + (w.pending === 1 ? '1 day of food isn\'t' : w.pending + ' days of food aren\'t') + ' submitted, so it\'s missing from these numbers.</p><button class="btn-sm" data-act="food-goto" data-day="' + N.pendingDays(st, Date.now(), 7)[0].day + '">Review</button></div>';
-    if (tg.ready && w.daysLogged) {
+    if (tg.ready && w.daysFull) {
       h += '<div class="li"><span>Average intake</span><b class="num">' + w.kcal + ' / ' + tg.kcal + ' kcal</b></div>' +
-        '<div class="li"><span>Protein (target ≥ ' + tg.proteinMin + ' g)</span><b class="num">' + w.p + ' g · hit ' + w.proteinDaysHit + '/' + w.daysLogged + ' days</b></div>' +
-        '<div class="li"><span>Added sugar (limit ' + tg.sugar + ' g)</span><b class="num">' + w.fsug + ' g · under ' + w.sugarDaysUnder + '/' + w.daysLogged + ' days</b></div>';
+        '<div class="li"><span>Protein (target ≥ ' + tg.proteinMin + ' g)</span><b class="num">' + w.p + ' g · hit ' + w.proteinDaysHit + '/' + w.daysFull + ' days</b></div>' +
+        '<div class="li"><span>Added sugar (limit ' + tg.sugar + ' g)</span><b class="num">' + w.fsug + ' g · under ' + w.sugarDaysUnder + '/' + w.daysFull + ' days</b></div>';
     }
     if (w.rate != null) h += '<div class="li"><span>Weight trend</span><b class="num">' + (w.rate > 0 ? '+' : '') + b.num(Math.round(w.rate * 100) / 100) + ' kg/week</b></div>';
     if (g) h += '<div class="insight ' + (g.level === 'ok' ? 'good' : 'warn') + '"><p>' + b.esc(g.text) + '</p></div>';
+    if (window.B3Move) h += window.B3Move.checkinLine(w);
+    if (window.B3Recomp) h += window.B3Recomp.checkinLine();
     if (st.habits && st.habits.creatine) h += '<div class="li"><span>Creatine</span><b class="num">' + w.creatineDays + '/7 days</b></div>';
     const mom = E.liftMomentum(st.sessions, Date.now());
     if (mom.climbing.length) h += '<div class="li"><span>Climbing</span><span class="small">' + mom.climbing.slice(0, 3).map(c => b.esc(b.exName(c[0])) + ' +' + c[1] + '%').join(', ') + '</span></div>';
@@ -208,12 +210,14 @@
     if (recent.length) L.push('Last sessions (kg x reps @RIR):\n' + recent.join('\n'));
     if (tg.ready) {
       L.push('Nutrition goal: ' + N.GOALS[tg.goal].label + '. Targets: ' + tg.kcal + ' kcal, protein ' + tg.p + ' g, carbs ' + tg.c + ' g, fat ' + tg.f + ' g, fibre ' + tg.fib + ' g.');
-      L.push('Submitted a food log on ' + w.daysLogged + '/7 days. Averages on those days: ' + (w.daysLogged ? w.kcal + ' kcal, protein ' + w.p + ' g, carbs ' + w.c + ' g, fat ' + w.f + ' g, fibre ' + w.fib + ' g' : 'n/a') + '.');
-      if (w.daysLogged) L.push('Added (free) sugar: ' + w.fsug + ' g/day average against my limit of ' + tg.sugar + ' g; under the limit on ' + w.sugarDaysUnder + ' of ' + w.daysLogged + ' days. Total sugar ' + w.sug + ' g/day. I want to bring added sugar down.');
+      L.push('Submitted a food log on ' + w.daysLogged + '/7 days, ' + w.daysFull + ' of them complete. Averages on complete days: ' + (w.daysFull ? w.kcal + ' kcal, protein ' + w.p + ' g, carbs ' + w.c + ' g, fat ' + w.f + ' g, fibre ' + w.fib + ' g' : 'n/a') + '.');
+      if (w.daysFull) L.push('Added (free) sugar: ' + w.fsug + ' g/day average against my limit of ' + tg.sugar + ' g; under the limit on ' + w.sugarDaysUnder + ' of ' + w.daysFull + ' days. Total sugar ' + w.sug + ' g/day. I want to bring added sugar down.');
       L.push('Estimated maintenance: ' + tg.m.tdee + ' kcal (formula ' + (tg.m.prior || 'n/a') + ', learned from data: ' + (tg.m.est || 'not enough data yet') + ', confidence ' + Math.round((tg.m.conf || 0) * 100) + '%).');
     }
     if (w.kg) L.push('Bodyweight (7-day mean): ' + w.kg + ' kg; trend ' + (w.rate == null ? 'not enough weigh-ins' : (w.rate > 0 ? '+' : '') + Math.round(w.rate * 100) / 100 + ' kg/week') + '.');
     L.push('Sleep: ' + (w.sleep == null ? 'not logged' : w.sleep + ' h average over ' + w.sleepNights + ' nights') + '. Steps: ' + (w.steps == null ? 'not tracked' : w.steps + '/day average') + '.');
+    if (window.B3Move) L.push(window.B3Move.reviewLine(w));
+    if (window.B3Recomp) L.push(window.B3Recomp.reviewLine());
     if (st.habits && st.habits.creatine) L.push('Creatine taken ' + w.creatineDays + '/7 days.');
     const fc = live('formChecks').filter(x => x.at > now - 7 * 864e5);
     if (fc.length) L.push('Form checks this week: ' + fc.map(x => b.exName(x.exId) + ' (' + x.reps.length + ' reps, depth/ROM ' + x.summary + ')').join('; ') + '.');

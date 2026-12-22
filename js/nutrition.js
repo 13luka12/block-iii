@@ -261,8 +261,8 @@
   }
   // Added sugar per day over the last n days (oldest first). logged = submitted; draft = food not yet submitted.
   function sugarDays(st, now, n) {
-    const log = live(st.foodLog, st.deleted), today = dayKey(now), recs = records(st), out = [];
-    for (let i = n - 1; i >= 0; i--) { const k = addDays(today, -i), rec = recs[k], t = rec ? rec.t : dayTotals(log, k); out.push({ day: k, logged: !!rec, draft: !rec && t.n > 0, fsug: t.fsug, sug: t.sug }); }
+    const log = live(st.foodLog, st.deleted), today = dayKey(now), recs = records(st), skip = (st.nutrition && st.nutrition.skipDays) || {}, out = [];
+    for (let i = n - 1; i >= 0; i--) { const k = addDays(today, -i), rec = recs[k], t = rec ? rec.t : dayTotals(log, k); out.push({ day: k, logged: !!rec, partial: !!(rec && skip[k]), draft: !rec && t.n > 0, fsug: t.fsug, sug: t.sug }); }
     return out;
   }
 
@@ -276,13 +276,22 @@
     return { level: 'ok', text: 'Weight trend fits your goal.' };
   }
 
+  // Aerobic minutes between two days, inclusive. Vigorous minutes count double, as in the WHO guideline
+  // (150 moderate or 75 vigorous a week).
+  const cardioIn = (st, from, to) => live(st.cardio, st.deleted).filter(x => x.day >= from && x.day <= to && x.min > 0);
+  const cardioMin = (st, from, to) => Math.round(cardioIn(st, from, to).reduce((t, x) => t + x.min * (x.vig ? 2 : 1), 0));
+  const goalOf = st => (st.nutrition && GOALS[st.nutrition.goal] ? st.nutrition.goal : 'recomp');
+
   // ---------------------------------------------------------- weekly review
   function week(st, now) {
     const today = dayKey(now), from = addDays(today, -7);
     const recs = records(st);
     const inRange = k => k >= from && k < today;
     const dayKeys = []; for (let k = from; k < today; k = addDays(k, 1)) dayKeys.push(k);
-    const logged = dayKeys.filter(k => recs[k]).map(k => recs[k].t);
+    // Averages come from submitted days that weren't marked incomplete.
+    const skip = (st.nutrition && st.nutrition.skipDays) || {};
+    const daysSubmitted = dayKeys.filter(k => recs[k]).length;
+    const logged = dayKeys.filter(k => recs[k] && !skip[k]).map(k => recs[k].t);
     const avg = k => (logged.length ? Math.round(logged.reduce((t, d) => t + d[k], 0) / logged.length) : null);
     const sessions = (st.sessions || []).filter(s => s.finishedAt && inRange(dayKey(s.finishedAt)));
     // Sleep is filed under the morning you woke, so the last 7 nights end with last night (today's key).
@@ -294,7 +303,7 @@
     const m = tg.m;
     return {
       from, to: addDays(today, -1), sessions: sessions.length, sets: sessions.reduce((t, s) => t + (s.exercises || []).reduce((a, e) => a + (e.sets || []).length, 0), 0),
-      daysLogged: logged.length, pending: pendingDays(st, now, 7).length, kcal: avg('kcal'), p: avg('p'), c: avg('c'), f: avg('f'), fib: avg('fib'),
+      daysLogged: daysSubmitted, daysFull: logged.length, cardio: cardioMin(st, from, addDays(today, -1)), pending: pendingDays(st, now, 7).length, kcal: avg('kcal'), p: avg('p'), c: avg('c'), f: avg('f'), fib: avg('fib'),
       proteinDaysHit: tg.ready && tg.proteinMin ? logged.filter(d => d.p >= tg.proteinMin).length : null,
       sleep: sl.length ? round1(sl.reduce((t, x) => t + x.hours, 0) / sl.length) : null, sleepNights: sl.length,
       steps: steps.length ? Math.round(steps.reduce((t, x) => t + x.steps, 0) / steps.length) : null,
@@ -304,6 +313,6 @@
   }
 
   root.Nutrition = { NUTS, KCAL_PER_KG, ACTIVITY, GOALS, dayKey, keyDate, addDays, daysBetween, scale, entryNutrients, fromDbRow, fromOff, plausible, search, sugarLimit, sugarDays,
-    dayTotals, recents, live, records, dayStatus, submitDay, withdrawDay, pendingDays, migrateDays, bmr, dailyWeights, latestWeight, maintenance, targets, guard, week, slope };
+    dayTotals, recents, live, records, dayStatus, submitDay, withdrawDay, pendingDays, migrateDays, bmr, dailyWeights, latestWeight, maintenance, targets, guard, week, slope, cardioIn, cardioMin, goalOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Nutrition;
 })(typeof window !== 'undefined' ? window : globalThis);

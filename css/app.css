@@ -433,3 +433,7 @@ table.reps tr.short td { color: var(--bad); }
 .submit.draft, .submit.changed { border: 1px solid var(--warn); }
 .submit .ok { color: var(--go); }
 .field input[type="date"] { color-scheme: dark; }
+
+/* Movement */
+.move .mv { display: grid; gap: 6px; margin: 10px 0 12px; font-size: 14px; color: var(--muted); }
+.move .mv b.num { color: var(--text); font-size: 18px; }

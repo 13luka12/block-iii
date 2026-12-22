@@ -65,6 +65,7 @@ const goal = (o) => Object.assign({ id: 'g1', startKg: 74, startAt: now - 27 * D
   t('bodyweight setting follows trend', A.state().settings.bodyweight === 74);
   t('home shows today done', /Today: 74 kg/.test(A.text()));
   A.click('[data-act="nav"][data-v="weight"]');
+  A.click('[data-act="goal-new"]');
   t('weight view opens', A.text().includes('Weight-gain goal') && !!A.$('#g-start'));
   A.type('#w-kg', '74.3'); A.type('#w-waist', '81'); A.click('[data-act="w-log"]'); await A.settle();
   t('second log same day updates, not duplicates', A.state().weighIns.length === 1 && A.state().weighIns[0].kg === 74.3 && A.state().weighIns[0].waist === 81, A.state().weighIns);

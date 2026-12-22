@@ -14,6 +14,10 @@ Your data stays on your phone (IndexedDB plus a localStorage mirror and rolling 
 | Food | Calories, protein, carbs, fat, fibre; Australian food database offline; barcode scan and online search (Open Food Facts); own foods, meals, quick add | Protein ≥1.6 g/kg (Morton et al., 2018) |
 | Dishes | 99 common takeaway and home dishes (stir fries, curries, burritos, kebabs, HSP, parma, pho, pizza…) as typical single serves, built from AFCD ingredients by `tools/build_dishes.py`; ½ to 2 serves in one tap | Portions are estimates: takeaway serves vary by about a third |
 | Added sugar | Tracks added (free) sugar and total sugar; daily limit of 10% or 5% of calories, or your own; limit bar and 7-day strip | WHO guideline on free sugars (2015) |
+| Recomp scorecard | Weight trend, waist and median strength change over 8 weeks, read together, with a fortnightly waist prompt. |
+| Movement | Weekly cardio minutes (vigorous counts double) and daily steps against goals; Garmin activities in the Android app. |
+| Automatic backup | Android app: weekly copy to Documents/Block III, last 4 kept (`js/autobackup.js`). |
+| Background rest timer | Android app: exact notification when the phone is locked or another app is open. |
 | Submitting days | Food entries are a draft until the day is submitted. Submitting stores the day's totals (`foodDays`); only those feed averages, learned maintenance, the sugar record and the check-in. Editing a submitted day needs a resubmit. |
 | Evening reminder | Android app: local notifications (`js/remind.js`), skipped once the day is submitted. Web: a daily calendar event. |
 | Adaptive maintenance | Learns your maintenance from intake on fully logged days + weight trend; blends with Mifflin-St Jeor until 3 weeks of data | Energy balance; deficits >500 kcal/day blunt lean-mass gain (Murphy & Koehler, 2022) |
