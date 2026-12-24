@@ -1,7 +1,7 @@
 // Bump VERSION on every release so phones pick up the new files.
 // Only app code is cached here. Your data lives in IndexedDB/localStorage and is never touched.
 // Cache names start with 'b3-' so Block II's and Pace's caches on the same site are never touched either.
-const VERSION = 'v1.3.0';
+const VERSION = 'v1.4.0';
 const CACHE = 'b3-' + VERSION;
 const FILES = ['./', './index.html', './css/app.css', './js/exercises.js', './js/programs.js', './js/engine.js', './js/store.js', './js/native.js',
   './js/nutrition.js', './js/foods-db.js', './js/dishes.js', './js/ui.js', './js/ui-today.js', './js/ui-food.js', './js/pose.js', './js/ui-form.js', './js/health.js', './js/remind.js', './js/ui-recomp.js', './js/ui-move.js', './js/autobackup.js',

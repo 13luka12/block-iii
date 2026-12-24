@@ -168,6 +168,7 @@
     if (tg.ready && w.daysFull) {
       h += '<div class="li"><span>Average intake</span><b class="num">' + w.kcal + ' / ' + tg.kcal + ' kcal</b></div>' +
         '<div class="li"><span>Protein (target ≥ ' + tg.proteinMin + ' g)</span><b class="num">' + w.p + ' g · hit ' + w.proteinDaysHit + '/' + w.daysFull + ' days</b></div>' +
+        '<div class="li"><span>Fibre (target ' + tg.fib + ' g)</span><b class="num">' + w.fib + ' g</b></div>' +
         '<div class="li"><span>Added sugar (limit ' + tg.sugar + ' g)</span><b class="num">' + w.fsug + ' g · under ' + w.sugarDaysUnder + '/' + w.daysFull + ' days</b></div>';
     }
     if (w.rate != null) h += '<div class="li"><span>Weight trend</span><b class="num">' + (w.rate > 0 ? '+' : '') + b.num(Math.round(w.rate * 100) / 100) + ' kg/week</b></div>';

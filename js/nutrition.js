@@ -30,6 +30,20 @@
     if (food.sugarNatural) n.fsug = 0;
     return n;
   }
+  // A meal built from ingredients becomes one food. parts: [{ foodId, name, brand, g, per }] where per is a copy
+  // of the ingredient's numbers. cooked = weight of the finished dish: water lost or gained changes the weight,
+  // not the nutrients, so it only affects the per-100 g figures and the weight of a serve.
+  function mealTotals(parts) {
+    const o = { g: 0 };
+    NUTS.forEach(k => { o[k] = 0; });
+    (parts || []).forEach(p => { const g = +p.g > 0 ? +p.g : 0; o.g += g; NUTS.forEach(k => { o[k] += (+p.per[k] || 0) * g / 100; }); });
+    return o;
+  }
+  function mealFood(parts, serves, cooked) {
+    const t = mealTotals(parts), w = cooked > 0 ? cooked : t.g, per = {};
+    NUTS.forEach(k => { per[k] = Math.round(t[k] / w * 1e6) / 1e4; });
+    return { per, serve: { g: round1(w / serves), label: '1 serve' }, serves, cooked: cooked > 0 ? cooked : null, parts };
+  }
   function fromDbRow(r) {
     return { id: 'db:' + r[0], src: 'db', name: r[1], per: { kcal: r[2], p: r[3], c: r[4], f: r[5], fib: r[6], na: r[7], sat: r[8], alc: r[9], sug: r[10] || 0, fsug: r[11] || 0 } };
   }
@@ -71,6 +85,8 @@
   const SYN = { yogurt: 'yoghurt', yoghurt: 'yogurt', zucchini: 'courgette', courgette: 'zucchini', capsicum: 'pepper', prawn: 'shrimp', shrimp: 'prawn', mince: 'minced', aubergine: 'eggplant', eggplant: 'aubergine' };
   function forms(w) {
     const out = [w];
+    if (w === 'cooked') out.push('boiled', 'steamed', 'baked', 'roasted', 'grilled', 'fried', 'microwaved', 'simmered');   // the database names the method
+    if (w === 'raw') out.push('uncooked', 'fresh');
     if (w.length > 3 && /ies$/.test(w)) out.push(w.slice(0, -3) + 'y');
     if (w.length > 3 && /oes$|shes$|ches$/.test(w)) out.push(w.slice(0, -2));
     if (w.length > 3 && /s$/.test(w) && !/ss$/.test(w)) out.push(w.slice(0, -1));
@@ -313,6 +329,6 @@
   }
 
   root.Nutrition = { NUTS, KCAL_PER_KG, ACTIVITY, GOALS, dayKey, keyDate, addDays, daysBetween, scale, entryNutrients, fromDbRow, fromOff, plausible, search, sugarLimit, sugarDays,
-    dayTotals, recents, live, records, dayStatus, submitDay, withdrawDay, pendingDays, migrateDays, bmr, dailyWeights, latestWeight, maintenance, targets, guard, week, slope, cardioIn, cardioMin, goalOf };
+    dayTotals, mealTotals, mealFood, recents, live, records, dayStatus, submitDay, withdrawDay, pendingDays, migrateDays, bmr, dailyWeights, latestWeight, maintenance, targets, guard, week, slope, cardioIn, cardioMin, goalOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Nutrition;
 })(typeof window !== 'undefined' ? window : globalThis);

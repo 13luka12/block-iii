@@ -18,6 +18,7 @@ Your data stays on your phone (IndexedDB plus a localStorage mirror and rolling 
 | Movement | Weekly cardio minutes (vigorous counts double) and daily steps against goals; Garmin activities in the Android app. |
 | Automatic backup | Android app: weekly copy to Documents/Block III, last 4 kept (`js/autobackup.js`). |
 | Background rest timer | Android app: exact notification when the phone is locked or another app is open. |
+| Meal builder | Build a meal from AFCD, packaged, own or online foods with grams, serves and optional cooked weight. Saved as one food (`src: 'recipe'`), so it can be searched, portioned and edited. The unfinished draft is kept in `mealDraft`. |
 | Submitting days | Food entries are a draft until the day is submitted. Submitting stores the day's totals (`foodDays`); only those feed averages, learned maintenance, the sugar record and the check-in. Editing a submitted day needs a resubmit. |
 | Evening reminder | Android app: local notifications (`js/remind.js`), skipped once the day is submitted. Web: a daily calendar event. |
 | Adaptive maintenance | Learns your maintenance from intake on fully logged days + weight trend; blends with Mifflin-St Jeor until 3 weeks of data | Energy balance; deficits >500 kcal/day blunt lean-mass gain (Murphy & Koehler, 2022) |

@@ -437,3 +437,9 @@ table.reps tr.short td { color: var(--bad); }
 /* Movement */
 .move .mv { display: grid; gap: 6px; margin: 10px 0 12px; font-size: 14px; color: var(--muted); }
 .move .mv b.num { color: var(--text); font-size: 18px; }
+
+/* Meal builder */
+.part-g { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.part-g input { width: 66px; min-height: 44px; padding: 8px; text-align: right; background: var(--s2); border: 1px solid var(--line); border-radius: 10px; font-size: 16px; }
+.pick.grow { flex: 1; min-width: 0; min-height: 44px; text-align: left; }
+#mb-sum small { display: block; }

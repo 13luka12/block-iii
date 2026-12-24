@@ -132,10 +132,10 @@
     return MEALS.map(m => {
       const items = log.filter(e => (e.meal || 's') === m[0]);
       if (!items.length) return '';
-      const kc = items.reduce((t, e) => t + (e.n.kcal || 0), 0), p = items.reduce((t, e) => t + (e.n.p || 0), 0);
-      return '<section class="card meal"><div class="row-between"><div class="eyebrow">' + m[1] + '</div><span class="muted small num">' + Math.round(kc) + ' kcal · ' + Math.round(p) + ' g P</span></div>' +
+      const kc = items.reduce((t, e) => t + (e.n.kcal || 0), 0), p = items.reduce((t, e) => t + (e.n.p || 0), 0), fib = items.reduce((t, e) => t + (e.n.fib || 0), 0);
+      return '<section class="card meal"><div class="row-between"><div class="eyebrow">' + m[1] + '</div><span class="muted small num">' + Math.round(kc) + ' kcal · ' + Math.round(p) + ' g P · ' + Math.round(fib) + ' g fibre</span></div>' +
         items.map(e => '<button class="li fe" data-act="food-edit" data-id="' + b.esc(e.id) + '"><span><b>' + b.esc(e.name) + '</b><br><small class="muted">' + (e.g != null ? fmtG(e.g) : 'Quick add') + (e.brand ? ' · ' + b.esc(e.brand) : '') + '</small></span>' +
-          '<span class="num small">' + Math.round(e.n.kcal) + ' kcal<br><small class="muted">' + Math.round(e.n.p) + ' P · ' + Math.round(e.n.c) + ' C · ' + Math.round(e.n.f) + ' F</small></span></button>').join('') + '</section>';
+          '<span class="num small">' + Math.round(e.n.kcal) + ' kcal<br><small class="muted">' + Math.round(e.n.p) + ' P · ' + Math.round(e.n.c) + ' C · ' + Math.round(e.n.f) + ' F<br>' + Math.round(e.n.fib || 0) + ' g fibre</small></span></button>').join('') + '</section>';
     }).join('');
   }
   function maintenanceCard(tg) {
@@ -158,21 +158,24 @@
     const b = B(), q = ui().foodQ || '', tab = ui().foodTab || 'recent';
     let h = '<div class="eyebrow">Add to ' + (day() === N.dayKey(Date.now()) ? 'today' : b.fmtShort(N.keyDate(day()))) + '</div><h2>Add food</h2>' +
       '<input id="food-q" class="search" type="search" placeholder="Search foods, e.g. chicken breast grilled" value="' + b.esc(q) + '" autocomplete="off">' +
-      '<div class="btn-row tight"><button class="btn-sm ghost" data-act="food-scan">Scan</button><button class="btn-sm ghost" data-act="food-quick">Quick add</button><button class="btn-sm ghost" data-act="food-new">New food</button></div>';
+      '<div class="btn-row tight"><button class="btn-sm ghost" data-act="food-scan">Scan</button><button class="btn-sm ghost" data-act="food-quick">Quick add</button><button class="btn-sm ghost" data-act="food-new">New food</button></div>' +
+      '<button class="btn ghost" data-act="meal-build">' + (S().mealDraft && S().mealDraft.parts.length ? 'Continue building your meal (' + S().mealDraft.parts.length + ')' : 'Build a meal from ingredients') + '</button>';
     h += '<div id="food-results">' + resultsHtml() + '</div>';
     return h;
   }
   function resultsHtml() {
     const b = B(), q = (ui().foodQ || '').trim();
-    const mine = live('foods');
+    const forMeal = !!carry().forMeal, editId = forMeal && draft().editId;
+    const all = live('foods').filter(f => f.id !== editId), mine = all.filter(f => f.src !== 'recipe');   // a meal can't contain itself
     if (q.length >= 2) {
-      const rec = N.recents(live('foodLog'), 40).map(e => findFood(e.foodId)).filter(Boolean);
-      const res = N.search(q, [mine, rec, DISHES, dbList()], 40);
+      const rec = N.recents(live('foodLog'), 40).map(e => findFood(e.foodId)).filter(f => f && f.id !== editId);
+      const res = N.search(q, [all, rec, DISHES, dbList()], 40);
       let h = res.map(foodRow).join('') || '<p class="muted small">No match in your foods or the Australian food database.</p>';
       h += '<button class="btn ghost" data-act="food-online">Search packaged foods online</button>';
       if (ui().foodOnline && ui().foodOnline.q === q) h += onlineHtml();
       return h;
     }
+    if (forMeal) return '';
     const tab = ui().foodTab || 'recent';
     let h = '<div class="chips">' + [['recent', 'Recent'], ['dishes', 'Dishes'], ['mine', 'My foods'], ['meals', 'Meals']].map(t => '<button class="chipb ' + (tab === t[0] ? 'on' : '') + '" data-act="food-tab" data-t="' + t[0] + '">' + t[1] + '</button>').join('') + '</div>';
     if (tab === 'recent') {
@@ -186,31 +189,33 @@
     } else if (tab === 'mine') {
       h += mine.length ? mine.slice().sort((a, c) => a.name.localeCompare(c.name)).map(foodRow).join('') : '<p class="muted small">Scanned and custom foods are saved here.</p>';
     } else {
-      const meals = live('meals');
+      const meals = live('meals'), built = all.filter(f => f.src === 'recipe').sort((a, c) => a.name.localeCompare(c.name));
+      h += built.map(f => '<div class="li"><button class="pick grow" data-act="food-pick" data-id="' + b.esc(f.id) + '"><b>' + b.esc(f.name) + '</b><br><small class="muted">' + Math.round(f.per.kcal * f.serve.g / 100) + ' kcal · ' + dishLine(f) + '</small></button>' +
+        '<span><button class="btn-sm ghost" data-act="mb-edit" data-id="' + b.esc(f.id) + '">Edit</button><button class="btn-sm ghost danger" data-act="meal-del" data-id="' + b.esc(f.id) + '" data-confirm="Delete?" aria-label="Delete ' + b.esc(f.name) + '">✕</button></span></div>').join('');
       h += meals.length ? meals.map(m => {
         const kc = m.items.reduce((t, i) => t + i.n.kcal, 0), p = m.items.reduce((t, i) => t + i.n.p, 0);
         return '<div class="li"><span><b>' + b.esc(m.name) + '</b><br><small class="muted">' + m.items.length + ' items · ' + Math.round(kc) + ' kcal · ' + Math.round(p) + ' g P</small></span>' +
           '<span><button class="btn-sm" data-act="meal-add" data-id="' + b.esc(m.id) + '">Add</button><button class="btn-sm ghost danger" data-act="meal-del" data-id="' + b.esc(m.id) + '" data-confirm="Delete?">✕</button></span></div>';
-      }).join('') : '<p class="muted small">Save a day\'s food as a meal from the Food page, then add it here in one tap.</p>';
+      }).join('') : built.length ? '' : '<p class="muted small">Meals you build from ingredients show up here. You can also save a whole day\'s food as a meal from the Food page.</p>';
     }
     return h;
   }
   function foodRow(f) {
     const b = B();
     return '<button class="li pick" data-act="food-pick" data-id="' + b.esc(f.id) + '"><span><b>' + b.esc(f.name) + '</b><br><small class="muted">' +
-      (f.src === 'dish' ? dishLine(f) : (f.brand ? b.esc(f.brand) + ' · ' : '') + (f.src === 'db' ? 'AFCD' : f.src === 'off' ? 'Packaged' : 'Mine') + ' · per 100 g: ' + Math.round(f.per.p) + ' P · ' + Math.round(f.per.c) + ' C · ' + Math.round(f.per.f) + ' F') + '</small></span>' +
-      (f.src === 'dish' ? '<span class="num small muted">' + Math.round(f.per.kcal * f.serve.g / 100) + '<br><small>kcal/serve</small></span></button>'
+      (f.src === 'dish' || f.src === 'recipe' ? dishLine(f) : (f.brand ? b.esc(f.brand) + ' · ' : '') + (f.src === 'db' ? 'AFCD' : f.src === 'off' ? 'Packaged' : 'Mine') + ' · per 100 g: ' + Math.round(f.per.p) + ' P · ' + Math.round(f.per.c) + ' C · ' + Math.round(f.per.f) + ' F · ' + Math.round(f.per.fib) + ' fibre') + '</small></span>' +
+      (f.src === 'dish' || f.src === 'recipe' ? '<span class="num small muted">' + Math.round(f.per.kcal * f.serve.g / 100) + '<br><small>kcal/serve</small></span></button>'
         : '<span class="num small muted">' + f.per.kcal + '<br><small>kcal/100g</small></span></button>');
   }
   function dishLine(f) {
     const n = N.scale(f.per, f.serve.g);
-    return B().esc(f.serve.label) + ' · ' + Math.round(n.p) + ' P · ' + Math.round(n.c) + ' C · ' + Math.round(n.f) + ' F';
+    return B().esc(f.serve.label) + ' · ' + Math.round(n.p) + ' P · ' + Math.round(n.c) + ' C · ' + Math.round(n.f) + ' F · ' + Math.round(n.fib) + ' fibre';
   }
   function onlineHtml() {
     const o = ui().foodOnline, b = B();
     if (o.loading) return '<p class="muted small">Searching Open Food Facts…</p>';
     if (o.error) return '<p class="muted small">' + b.esc(o.error) + '</p>';
-    return o.items.length ? '<div class="eyebrow pad">Packaged foods (Open Food Facts)</div>' + o.items.map((f, i) => '<button class="li pick" data-act="food-pick-online" data-i="' + i + '"><span><b>' + b.esc(f.name) + '</b><br><small class="muted">' + b.esc(f.brand || '') + ' · per 100 g: ' + Math.round(f.per.p) + ' P · ' + Math.round(f.per.c) + ' C · ' + Math.round(f.per.f) + ' F</small></span><span class="num small muted">' + f.per.kcal + '<br><small>kcal/100g</small></span></button>').join('')
+    return o.items.length ? '<div class="eyebrow pad">Packaged foods (Open Food Facts)</div>' + o.items.map((f, i) => '<button class="li pick" data-act="food-pick-online" data-i="' + i + '"><span><b>' + b.esc(f.name) + '</b><br><small class="muted">' + b.esc(f.brand || '') + ' · per 100 g: ' + Math.round(f.per.p) + ' P · ' + Math.round(f.per.c) + ' C · ' + Math.round(f.per.f) + ' F · ' + Math.round(f.per.fib) + ' fibre</small></span><span class="num small muted">' + f.per.kcal + '<br><small>kcal/100g</small></span></button>').join('')
       : '<p class="muted small">No packaged foods found. Try the brand name, or scan the barcode.</p>';
   }
   function refreshResults() { const el = document.getElementById('food-results'); if (el) el.innerHTML = resultsHtml(); }
@@ -231,7 +236,7 @@
       const items = (d.products || []).map(p => N.fromOff(p, p.code)).filter(f => f && N.plausible(f.per));
       ui().foodOnline = { q, items };
     }).catch(() => { ui().foodOnline = { q, error: 'Online search didn\'t respond. Open Food Facts limits searches to about 10 a minute: try again shortly, or scan the barcode.' }; })
-      .then(() => { if (ui().sheet && ui().sheet.type === 'food-add') refreshResults(); });
+      .then(() => { if (ui().sheet && (ui().sheet.type === 'food-add' || ui().sheet.type === 'meal-build')) refreshResults(); });
   }
 
   // ---------------------------------------------------------- amount sheet
@@ -243,10 +248,10 @@
     const d = ui().amt || (ui().amt = { g: editing ? editing.g : f.serve ? f.serve.g : 100, meal: editing ? editing.meal : mealFor(day()), day: editing ? editing.day : null });
     const n = N.entryNutrients(f, +d.g || 0);
     const sv = f.serve && f.serve.g;
-    const quick = f.src === 'dish'
+    const quick = f.src === 'dish' || f.src === 'recipe'
       ? [[Math.round(sv / 2), '½ serve'], [sv, '1 serve'], [Math.round(sv * 1.5), '1½ serves'], [sv * 2, '2 serves']]
       : [sv ? [sv, '1 serve'] : null, sv ? [sv * 2, '2 serves'] : null, [50], [100], [150], [200]].filter(Boolean);
-    return '<div class="eyebrow">' + (f.src === 'db' ? 'Australian Food Composition Database' : f.src === 'off' ? 'Open Food Facts' : f.src === 'dish' ? 'Typical dish · ' + b.esc(f.cat) : 'My food') + '</div><h2>' + b.esc(f.name) + '</h2>' +
+    return '<div class="eyebrow">' + (f.src === 'db' ? 'Australian Food Composition Database' : f.src === 'off' ? 'Open Food Facts' : f.src === 'dish' ? 'Typical dish · ' + b.esc(f.cat) : f.src === 'recipe' ? 'My meal' : 'My food') + '</div><h2>' + b.esc(f.name) + '</h2>' +
       (f.brand ? '<p class="muted small">' + b.esc(f.brand) + '</p>' : '') +
       '<div class="steppers"><div class="stepper"><label for="amt-g">Amount (grams' + (f.liquid ? ' or mL' : '') + ')</label><div class="st-row"><button data-act="amt-step" data-d="-10" aria-label="Less">−</button>' +
       '<input id="amt-g" type="text" inputmode="decimal" autocomplete="off" value="' + b.esc(d.g) + '"><button data-act="amt-step" data-d="10" aria-label="More">+</button></div></div></div>' +
@@ -254,11 +259,12 @@
       '<div id="amt-preview" class="macro-prev">' + previewHtml(n) + '</div>' +
       '<div class="chips">' + MEALS.map(m => '<button class="chipb ' + (d.meal === m[0] ? 'on' : '') + '" data-act="amt-meal" data-m="' + m[0] + '">' + m[1] + '</button>').join('') + '</div>' +
       (editing ? moveField('amt', d.day) : '') +
-      (f.src === 'dish' ? dishDetails(f) : '') +
+      (f.src === 'dish' ? dishDetails(f) : f.src === 'recipe' ? mealDetails(f, editing) : '') +
       ((f.src === 'off' || f.src === 'mine') && f.per.sug > 0 ? '<label class="chk small"><input type="checkbox" data-sugar-natural="' + b.esc(f.id) + '"' + (f.sugarNatural ? ' checked' : '') + '> The sugar in this is natural (plain milk, fruit, vegetables), not added</label>' : '') +
+      (f.src === 'off' || f.src === 'mine' ? '<label class="field"><span class="small muted">Fibre g per 100 g' + (f.per.fib > 0 ? '' : ' (none recorded, add it if the pack lists it)') + '</span><input id="amt-fib" type="text" inputmode="decimal" autocomplete="off" value="' + (f.per.fib > 0 ? f.per.fib : '') + '"></label>' : '') +
       '<button class="btn big" data-act="amt-save">' + (editing ? 'Save' : 'Add') + '</button>' +
       (editing ? '<button class="btn ghost danger" data-act="food-del" data-id="' + b.esc(editing.id) + '">Delete entry</button>' : '') +
-      (f.src !== 'db' && !editing ? '<button class="link" data-act="food-serve" data-id="' + b.esc(f.id) + '">Set serve size to this amount</button>' : '') +
+      (f.src !== 'db' && f.src !== 'dish' && f.src !== 'recipe' && !editing ? '<button class="link" data-act="food-serve" data-id="' + b.esc(f.id) + '">Set serve size to this amount</button>' : '') +
       (f.src === 'off' && !N.plausible(f.per) ? '<div class="insight warn"><p>The label\'s energy doesn\'t add up from its protein, carbs and fat. Check the pack before relying on it.</p></div>' : '');
   }
   const previewHtml = n => '<b class="num">' + n.kcal + ' kcal</b><span class="num">' + n.p + ' g protein · ' + n.c + ' g carbs · ' + n.f + ' g fat · ' + n.fib + ' g fibre</span>' +
@@ -268,23 +274,83 @@
     return '<details class="dish-parts"><summary>What this estimate assumes</summary><ul>' +
       f.parts.map(p => '<li><span>' + b.esc(p[0].replace(/, no added (fat|salt)$/, '')) + '</span><span class="num">' + p[1] + ' g</span></li>').join('') + '</ul>' +
       (f.note ? '<p class="muted small">' + b.esc(f.note.charAt(0).toUpperCase() + f.note.slice(1)) + '.</p>' : '') +
-      '<p class="muted small">Change the amount to match your serve. If you make this often, log the ingredients once and save them as a meal.</p></details>';
+      '<p class="muted small">Change the amount to match your serve. To swap ingredients or amounts, make your own version.</p><button class="btn ghost" data-act="mb-from-dish" data-id="' + b.esc(f.id) + '">Make my own version</button></details>';
+  }
+
+  function mealDetails(f, editing) {
+    const b = B();
+    return '<details class="dish-parts"><summary>' + f.parts.length + (f.parts.length === 1 ? ' ingredient' : ' ingredients') + ', makes ' + b.num(f.serves) + (f.serves === 1 ? ' serve' : ' serves') + '</summary><ul>' +
+      f.parts.map(p => '<li><span>' + b.esc(p.name) + '</span><span class="num">' + fmtG(p.g) + '</span></li>').join('') + '</ul></details>' +
+      (editing ? '' : '<button class="btn ghost" data-act="mb-edit" data-id="' + b.esc(f.id) + '">Edit ingredients</button>');
+  }
+
+  // ---------------------------------------------------------- build a meal
+  // The draft lives in saved state, so closing the app halfway through never loses it.
+  const draft = () => S().mealDraft || (S().mealDraft = { editId: null, name: '', serves: '1', cooked: '', parts: [] });
+  const shortName = p => p.name.split(',')[0].trim();
+  function autoName(parts) {
+    const a = parts.map(shortName).filter((x, i, l) => l.indexOf(x) === i).map((x, i) => (i ? x.charAt(0).toLowerCase() + x.slice(1) : x));
+    const s = a.length > 3 ? a.slice(0, 2).join(', ') + ' and more' : a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0] || '';
+    return s.slice(0, 60);
+  }
+  function mealSummary() {
+    const d = draft(), t = N.mealTotals(d.parts), sv = numIn(d.serves) > 0 ? numIn(d.serves) : 1, n = {};
+    N.NUTS.forEach(k => { const v = t[k] / sv; n[k] = k === 'kcal' || k === 'na' ? Math.round(v) : Math.round(v * 10) / 10; });
+    return '<small class="muted">' + (sv === 1 ? 'Whole meal, ' + fmtG(t.g) + ' of ingredients' : 'Per serve (whole meal ' + Math.round(t.kcal) + ' kcal)') + '</small>' + previewHtml(n);
+  }
+  function updMeal() {
+    const d = draft(), el = document.getElementById('mb-sum'); if (el) el.innerHTML = mealSummary();
+    d.parts.forEach((p, i) => { const k = document.getElementById('mb-k-' + i); if (k) k.textContent = partLine(p); });
+  }
+  const partLine = p => { const n = N.scale(p.per, p.g); return n.kcal + ' kcal · ' + Math.round(n.p) + ' P · ' + Math.round(n.fib) + ' fibre'; };
+  function buildSheet() {
+    const b = B(), d = draft();
+    return '<div class="eyebrow">' + (d.editId ? 'Edit meal' : 'Build a meal') + '</div><h2>' + (d.editId ? b.esc(d.name || 'Meal') : 'Add the ingredients') + '</h2>' +
+      d.parts.map((p, i) => '<div class="li part"><span><b>' + b.esc(p.name) + '</b><br><small class="muted num" id="mb-k-' + i + '">' + partLine(p) + '</small></span>' +
+        '<span class="part-g"><input id="mb-g-' + i + '" type="text" inputmode="decimal" autocomplete="off" value="' + b.esc(p.g || '') + '" aria-label="Grams of ' + b.esc(p.name) + '"> g <button class="icon-btn sm danger" data-act="mb-del" data-i="' + i + '" aria-label="Remove ' + b.esc(p.name) + '">' + b.ICON.x + '</button></span></div>').join('') +
+      '<input id="food-q" class="search" type="search" placeholder="' + (d.parts.length ? 'Add another ingredient' : 'Search ingredients, e.g. rolled oats') + '" value="' + b.esc(ui().foodQ || '') + '" autocomplete="off">' +
+      '<div class="btn-row tight"><button class="btn-sm ghost" data-act="food-scan">Scan</button><button class="btn-sm ghost" data-act="food-new">New food</button></div>' +
+      '<div id="food-results">' + resultsHtml() + '</div>' +
+      (d.parts.length ? '<div class="gform"><label class="field"><span class="small muted">Makes how many serves</span><input id="mb-serves" type="text" inputmode="decimal" autocomplete="off" value="' + b.esc(d.serves) + '"></label>' +
+        '<label class="field"><span class="small muted">Cooked weight g (optional)</span><input id="mb-cooked" type="text" inputmode="decimal" autocomplete="off" value="' + b.esc(d.cooked) + '"></label></div>' +
+        '<p class="muted small">Weigh ingredients the way they\'re listed: raw amounts for raw foods, cooked for cooked. Cooked weight only matters if you weigh your portion from the pot.</p>' +
+        '<label class="field"><span class="small muted">Meal name</span><input id="mb-name" type="text" maxlength="60" autocomplete="off" value="' + b.esc(d.name) + '" placeholder="' + b.esc(autoName(d.parts)) + '"></label>' +
+        '<div id="mb-sum" class="macro-prev">' + mealSummary() + '</div>' +
+        '<button class="btn big" data-act="mb-save" data-log="1">Save and choose portion</button>' +
+        '<div class="btn-row"><button class="btn ghost" data-act="mb-save">Save for later</button><button class="btn ghost danger" data-act="mb-clear" data-confirm="Tap again to discard">' + (d.editId ? 'Discard changes' : 'Discard') + '</button></div>' : '');
+  }
+  function addPart(f) {
+    const d = draft(), per = B().clone(f.per); if (f.sugarNatural) per.fsug = 0;
+    d.parts.push({ foodId: f.id, name: f.name, brand: f.brand || '', g: f.serve && f.serve.g ? f.serve.g : 100, per });
+    ui().foodQ = ''; ui().foodOnline = null; B().save(); B().sheet('meal-build', { forMeal: true });
+    const i = document.getElementById('mb-g-' + (d.parts.length - 1)); if (i) { i.focus(); if (i.select) i.select(); }
+  }
+  const openBuilder = () => { ui().foodQ = ''; ui().foodOnline = null; B().sheet('meal-build', { forMeal: true }); };
+  // Scanning or typing in a new food from the builder comes back to the builder.
+  const carry = () => (ui().sheet && ui().sheet.forMeal ? { forMeal: true } : {});
+  // Opening another meal must not silently replace one that's half built.
+  function startDraft(d) {
+    const cur = S().mealDraft;
+    const busy = cur && cur.parts.length;
+    if (busy && !(d.editId && cur.editId === d.editId)) { openBuilder(); return B().toast('Finish or discard this meal first'); }
+    if (!busy) S().mealDraft = d;
+    B().save(); openBuilder();
   }
 
   const moveField = (id, k) => '<label class="field"><span class="small muted">Day</span><input id="' + id + '-day" type="date" max="' + today() + '" value="' + B().esc(k || today()) + '"></label>';
   const validDay = k => /^\d{4}-\d\d-\d\d$/.test(k || '') && k <= today();
   function quickSheet(s) {
     const b = B(), editing = s && s.entryId ? live('foodLog').find(e => e.id === s.entryId) : null;
-    const d = ui().qa || (ui().qa = editing ? { name: editing.name, kcal: editing.n.kcal, p: editing.n.p, c: editing.n.c, f: editing.n.f, fsug: editing.n.fsug || '', meal: editing.meal, day: editing.day } : { name: '', kcal: '', p: '', c: '', f: '', fsug: '', meal: mealFor(day()) });
+    const d = ui().qa || (ui().qa = editing ? { name: editing.name, kcal: editing.n.kcal, p: editing.n.p, c: editing.n.c, f: editing.n.f, fib: editing.n.fib || '', fsug: editing.n.fsug || '', meal: editing.meal, day: editing.day } : { name: '', kcal: '', p: '', c: '', f: '', fib: '', fsug: '', meal: mealFor(day()) });
     const fld = (id, label, v) => '<label class="field"><span class="small muted">' + label + '</span><input id="qa-' + id + '" type="text" inputmode="decimal" autocomplete="off" value="' + b.esc(v) + '"></label>';
     return '<div class="eyebrow">Quick add</div><h2>' + (editing ? 'Edit entry' : 'Just the numbers') + '</h2>' +
       '<label class="field"><span class="small muted">Name (optional)</span><input id="qa-name" type="text" maxlength="40" value="' + b.esc(d.name) + '" placeholder="e.g. Restaurant dinner"></label>' +
-      '<div class="gform">' + fld('kcal', 'Calories', d.kcal) + fld('p', 'Protein g', d.p) + fld('c', 'Carbs g', d.c) + fld('f', 'Fat g', d.f) + fld('fsug', 'Added sugar g', d.fsug) + '</div>' +
+      '<div class="gform">' + fld('kcal', 'Calories', d.kcal) + fld('p', 'Protein g', d.p) + fld('c', 'Carbs g', d.c) + fld('f', 'Fat g', d.f) + fld('fib', 'Fibre g', d.fib) + fld('fsug', 'Added sugar g', d.fsug) + '</div>' +
       '<div class="chips">' + MEALS.map(m => '<button class="chipb ' + (d.meal === m[0] ? 'on' : '') + '" data-act="qa-meal" data-m="' + m[0] + '">' + m[1] + '</button>').join('') + '</div>' +
       (editing ? moveField('qa', d.day) : '') +
       '<button class="btn big" data-act="qa-save"' + (editing ? ' data-id="' + b.esc(editing.id) + '"' : '') + '>' + (editing ? 'Save' : 'Add') + '</button>' +
       (editing ? '<button class="btn ghost danger" data-act="food-del" data-id="' + b.esc(editing.id) + '">Delete entry</button>' : '') +
-      '<p class="muted small">Leave calories empty to work them out from protein, carbs and fat.</p>';
+      '<p class="muted small">Leave calories empty to work them out from protein, carbs, fat and fibre.</p>';
   }
 
   // ---------------------------------------------------------- new food
@@ -356,14 +422,14 @@
     B().toast('Looking up ' + code + '…');
     fetchJson(OFF + '/api/v2/product/' + code + '.json?fields=' + OFF_FIELDS, 9000).then(d => {
       const f = d && d.status === 1 ? N.fromOff(d.product, code) : null;
-      if (!f) { ui().nf = null; B().sheet('food-new', { barcode: code }); return B().toast('Not in Open Food Facts yet. Add it from the label'); }
+      if (!f) { ui().nf = null; B().sheet('food-new', Object.assign({ barcode: code }, carry())); return B().toast('Not in Open Food Facts yet. Add it from the label'); }
       S().foods.push(touch(f)); B().save();
       openAmount(f);
-    }).catch(() => { ui().nf = null; B().sheet('food-new', { barcode: code }); B().toast(navigator.onLine ? 'Lookup failed. Add it from the label' : 'You\'re offline. Add it from the label'); });
+    }).catch(() => { ui().nf = null; B().sheet('food-new', Object.assign({ barcode: code }, carry())); B().toast(navigator.onLine ? 'Lookup failed. Add it from the label' : 'You\'re offline. Add it from the label'); });
   }
 
   // ---------------------------------------------------------- saving
-  function openAmount(f, entryId) { ui().amt = null; B().sheet('food-amount', { food: f, entryId: entryId || null }); }
+  function openAmount(f, entryId) { if (carry().forMeal) return addPart(f); ui().amt = null; B().sheet('food-amount', { food: f, entryId: entryId || null }); }
   function addEntry(f, g, meal) {
     const k = day();
     const e = touch({ id: 'fl-' + B().uid(), at: atFor(k), day: k, meal, foodId: f.id, name: f.name, brand: f.brand || '', g: Math.round(g * 10) / 10, n: N.entryNutrients(f, g) });
@@ -427,6 +493,7 @@
   // ---------------------------------------------------------- wiring
   X.views.food = () => { backfillSugar(); return viewFood(); };
   X.sheets['food-add'] = addSheet;
+  X.sheets['meal-build'] = buildSheet;
   X.sheets['food-amount'] = amountSheet;
   X.sheets['food-quick'] = quickSheet;
   X.sheets['food-new'] = newFoodSheet;
@@ -467,6 +534,8 @@
       if (e.g == null) { ui().qa = null; return B().sheet('food-quick', { entryId: e.id }); }
       const f = findFood(e.foodId) || { id: e.foodId, name: e.name, brand: e.brand, src: 'log', per: N.scale(e.n, e.g > 0 ? 100 * 100 / e.g : 0) };
       ui().amt = { g: e.g, meal: e.meal, day: e.day };
+      // A meal may have been edited since: re-portion what was actually logged.
+      if (f.src === 'recipe' && e.g > 0) { const per = {}; N.NUTS.forEach(k => { per[k] = (+e.n[k] || 0) * 100 / e.g; }); return B().sheet('food-amount', { food: Object.assign({}, f, { name: e.name, per }), entryId: e.id }); }
       B().sheet('food-amount', { food: f, entryId: e.id });
     },
     'amt-step': ds => { const d = ui().amt; d.g = Math.max(0, (numIn(d.g) || 0) + +ds.d); updAmt(); },
@@ -498,17 +567,18 @@
     'food-quick': () => { ui().qa = null; B().sheet('food-quick'); },
     'qa-meal': ds => { ui().qa.meal = ds.m; B().render(); },
     'qa-save': ds => {
-      const d = ui().qa, p = numIn(d.p) || 0, c = numIn(d.c) || 0, f = numIn(d.f) || 0;
-      let kcal = numIn(d.kcal); if (kcal == null) kcal = p * 4 + c * 4 + f * 9;
+      const d = ui().qa, p = numIn(d.p) || 0, c = numIn(d.c) || 0, f = numIn(d.f) || 0, fib = Math.max(0, numIn(d.fib) || 0);
+      let kcal = numIn(d.kcal); if (kcal == null) kcal = p * 4 + c * 4 + f * 9 + fib * 2;
       if (!(kcal > 0 && kcal < 10000)) return B().toast('Enter calories, or protein, carbs and fat');
       const fs = Math.max(0, numIn(d.fsug) || 0);
       if (fs * 4 > kcal + 5) return B().toast('Added sugar is more than the calories allow. Check the numbers');
-      const n = { kcal: Math.round(kcal), p, c, f, fib: 0, na: 0, sat: 0, alc: 0, sug: fs, fsug: fs };
+      if (fib > 150 || fib * 2 > kcal + 5) return B().toast('Fibre is more than the calories allow. Check the numbers');
+      const n = { kcal: Math.round(kcal), p, c, f, fib, na: 0, sat: 0, alc: 0, sug: fs, fsug: fs };
       if (ds.id) { const e = live('foodLog').find(x => x.id === ds.id); if (e) { e.n = n; e.name = d.name.trim() || 'Quick add'; e.meal = d.meal; moveTo(e, d.day); touch(e); } }
       else S().foodLog.push(touch({ id: 'fl-' + B().uid(), at: atFor(day()), day: day(), meal: d.meal, foodId: null, name: d.name.trim() || 'Quick add', g: null, n }));
       B().save(); ui().qa = null; B().closeSheet(); B().toast(ds.id ? 'Saved' : 'Added');
     },
-    'food-new': () => { ui().nf = null; B().sheet('food-new', {}); },
+    'food-new': () => { ui().nf = null; B().sheet('food-new', carry()); },
     'nf-basis': ds => { ui().nf.basis = ds.v; B().render(); },
     'nf-save': () => {
       const d = ui().nf, name = (d.name || '').trim();
@@ -525,7 +595,7 @@
         sugarNatural: !!d.natural, serve: d.basis === 'serve' ? { g: sg, label: sg + ' g' } : null });
       S().foods.push(f); B().save(); ui().nf = null; openAmount(f);
     },
-    'food-scan': () => B().sheet('food-scan'),
+    'food-scan': () => B().sheet('food-scan', carry()),
     'scan-go': () => { const i = document.getElementById('scan-code'); if (i) lookup(i.value); },
     'food-copy': ds => {
       const src = live('foodLog').filter(e => e.day === ds.from);
@@ -545,6 +615,32 @@
       B().save(); B().closeSheet(); B().toast('Added ' + m.name);
     },
     'meal-del': ds => { S().deleted.push(ds.id); B().save(); refreshResults(); },
+    'meal-build': openBuilder,
+    'mb-del': ds => { draft().parts.splice(+ds.i, 1); B().save(); B().render(); },
+    'mb-clear': () => { S().mealDraft = null; B().save(); B().closeSheet(); B().toast('Discarded'); },
+    'mb-edit': ds => {
+      const f = live('foods').find(x => x.id === ds.id); if (!f) return;
+      startDraft({ editId: f.id, name: f.name, serves: String(f.serves), cooked: f.cooked ? String(f.cooked) : '', parts: B().clone(f.parts) });
+    },
+    'mb-from-dish': ds => {
+      const f = findFood(ds.id); if (!f) return;
+      const parts = f.parts.map(p => { const d = dbList().find(x => x.name === p[0]); return d && { foodId: d.id, name: d.name, brand: '', g: p[1], per: B().clone(d.per) }; }).filter(Boolean);
+      startDraft({ editId: null, name: 'My ' + f.name.charAt(0).toLowerCase() + f.name.slice(1), serves: '1', cooked: '', parts });
+    },
+    'mb-save': ds => {
+      const d = draft(), sv = numIn(d.serves), ck = String(d.cooked).trim() === '' ? 0 : numIn(d.cooked);
+      if (!d.parts.length) return B().toast('Add an ingredient first');
+      const bad = d.parts.find(p => !(p.g > 0 && p.g <= 20000)); if (bad) return B().toast('Enter the grams for ' + shortName(bad));
+      if (!(sv > 0 && sv <= 100)) return B().toast('Enter how many serves it makes');
+      const raw = N.mealTotals(d.parts).g;
+      if (ck == null || (ck && (ck < raw * 0.2 || ck > raw * 5))) return B().toast('Check the cooked weight: ingredients weigh ' + Math.round(raw) + ' g');
+      const old = d.editId && live('foods').find(x => x.id === d.editId);
+      const f = Object.assign(old || { id: 'meal:' + B().uid(), src: 'recipe', brand: '' }, N.mealFood(B().clone(d.parts), sv, ck), { name: d.name.trim() || autoName(d.parts) });
+      touch(f); if (!old) S().foods.push(f);
+      S().mealDraft = null; B().save(); ui().amt = null;
+      if (ds.log) { B().sheet('food-amount', { food: f, entryId: null }); return B().toast('Meal saved'); }
+      ui().foodTab = 'meals'; B().closeSheet(); B().toast('Saved under Add food, Meals');
+    },
     'food-targets': () => { ui().tgt = null; B().sheet('food-targets'); },
     'tgt-set': ds => { ui().tgt[ds.k] = ds.k === 'sex' || ds.k === 'goal' || ds.k === 'sugarMode' ? ds.v : +ds.v; B().render(); },
     'tgt-save': () => {
@@ -572,6 +668,19 @@
   X.inputs.push(t => {
     if (t.id === 'food-q') { ui().foodQ = t.value; clearTimeout(qT); qT = setTimeout(refreshResults, 120); return true; }
     if (t.id === 'amt-g' && ui().amt) { ui().amt.g = t.value; updAmt(); return true; }
+    if (t.id === 'amt-fib' && ui().sheet && ui().sheet.food) {
+      const v = numIn(t.value) || 0, sf = ui().sheet.food, f = live('foods').find(x => x.id === sf.id);
+      if (!(v >= 0 && v <= 100)) return true;
+      [sf, f].forEach(x => { if (x) x.per = Object.assign({}, x.per, { fib: Math.round(v * 10) / 10 }); });
+      if (f) { touch(f); B().save(); }
+      updAmt(); return true;
+    }
+    if (t.id && t.id.indexOf('mb-') === 0 && S().mealDraft) {
+      const d = S().mealDraft;
+      if (t.id === 'mb-name') d.name = t.value; else if (t.id === 'mb-serves') d.serves = t.value; else if (t.id === 'mb-cooked') d.cooked = t.value;
+      else if (t.id.indexOf('mb-g-') === 0 && d.parts[+t.id.slice(5)]) d.parts[+t.id.slice(5)].g = numIn(t.value) || 0;
+      updMeal(); B().saveSoon(); return true;
+    }
     if (t.id && t.id.indexOf('qa-') === 0 && ui().qa) { ui().qa[t.id.slice(3)] = t.value; return true; }
     if (t.id && t.id.indexOf('nf-') === 0 && ui().nf) { ui().nf[t.id.slice(3)] = t.value; return true; }
     if (t.id && t.id.indexOf('tgt-') === 0 && ui().tgt) {
